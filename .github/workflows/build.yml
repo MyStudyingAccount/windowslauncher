@@ -129,7 +129,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          MOD_VERSION="$(cat MOD_VERSION 2>/dev/null || echo 0.0.0)"
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest app/build/outputs/apk/debug/app-debug.apk \
-            --title "Latest build" \
-            --notes "Newest debug build from the main branch. Download app-debug.apk and install it directly - no zip to unpack."
+            --title "魔改版 v$MOD_VERSION" \
+            --notes "构建 #${{ github.run_number }}，提交 ${{ github.sha }}。这一版改了什么见仓库里的 CHANGES.md。"

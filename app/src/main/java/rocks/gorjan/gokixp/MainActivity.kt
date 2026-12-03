@@ -2307,6 +2307,22 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
     }
 
     fun launchSystemApp(packageName: String) {
+        // Resident programs toggle (step 10): their entries - Start menu
+        // folder, flat app list, quick launch - are the switch. Tapping
+        // one whose window is open closes it; a closed one opens through
+        // the action below. Startup does not come through here
+        // (openResidentPrograms launches directly), so the residents
+        // still all open on launch.
+        val residentProgram = ProgramRegistry.find(packageName) as? WindowProgram
+        if (residentProgram?.resident == true) {
+            val openWindow = floatingWindowManager.findWindowByIdentifier(packageName)
+            if (openWindow != null) {
+                openWindow.closeWindow()
+                Log.d("MainActivity", "Toggled resident window closed: $packageName")
+                return
+            }
+        }
+
         // Find the AppInfo for this internal app (built-in or declared custom)
         val appInfo = findInternalApp(packageName)
 
@@ -4221,8 +4237,14 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
 
         // Create final list with all apps. The launcher's own programs open from
         // Accessories at the top, the way All Programs keeps Windows' own.
+        // The resident custom programs additionally stay in the flat list
+        // (step 10): filed only inside the folder, they were effectively
+        // gone once their windows were closed.
         val finalAppsList = mutableListOf<Any>()
-        val (accessoryApps, otherApps) = visibleApps.partition { it.packageName in ACCESSORIES_PROGRAMS }
+        val accessoryApps = visibleApps.filter { it.packageName in ACCESSORIES_PROGRAMS }
+        val otherApps = visibleApps.filter {
+            it.packageName !in ACCESSORIES_PROGRAMS || it.packageName in ACCESSORIES_CUSTOM
+        }
         accessoriesFolder(accessoryApps)?.let { finalAppsList.add(it) }
         finalAppsList.addAll(otherApps)
 
@@ -4327,6 +4349,10 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
                 createDesktopShortcut(appInfo)
                 hideStartMenu()
             }),
+            ContextMenuItem(
+                if (appInfo.packageName in getQuickLaunchApps()) "Remove from Quick Launch" else "Add to Quick Launch",
+                action = { toggleQuickLaunchApp(appInfo.packageName) }
+            ),
         )
         contextMenu.showMenu(menuItems, x, y)
         isContextMenuVisible = true
@@ -4358,6 +4384,29 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             ""
         }
         return stored.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    /**
+     * Writes the quick-launch list back and rebuilds the taskbar row at
+     * once, so editing it is visible where it happens (step 10: the user
+     * edits the row in place - long-press an icon on it to take it off,
+     * long-press an app in the Start menu to put it on - no settings
+     * panel). Adding past the row's maximum quietly keeps the first
+     * entries; taking one off makes room.
+     */
+    private fun setQuickLaunchApps(apps: List<String>) {
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        prefs.edit().putString(KEY_QUICK_LAUNCH_APPS, apps.joinToString(",")).apply()
+        setupTaskbarQuickLaunch()
+    }
+
+    /** Adds [packageName] to the quick-launch row, or takes it off if it is on. */
+    private fun toggleQuickLaunchApp(packageName: String) {
+        val apps = getQuickLaunchApps()
+        setQuickLaunchApps(
+            if (packageName in apps) apps - packageName
+            else (apps + packageName).take(MAX_QUICK_LAUNCH_APPS)
+        )
     }
 
     /**
@@ -4395,6 +4444,11 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
                     marginEnd = iconGap
                 }
                 setOnClickListener { launchQuickLaunchApp(appInfo) }
+                // In-place editing (step 10): a long press takes the icon off the row.
+                setOnLongClickListener {
+                    toggleQuickLaunchApp(appInfo.packageName)
+                    true
+                }
             }
             row.addView(iconView)
         }
@@ -4680,9 +4734,12 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
                 loadInstalledApps()
             }
 
-            // MEMORY OPTIMIZATION: Clear cached app list to release icon memory when menu closes
-            // Icons will be reloaded (from cache) next time menu opens
-            cachedAppList = null
+            // The app list cache survives the menu closing (step 10): it
+            // used to be dropped here as a memory optimization, which made
+            // every opening reload and re-sort the whole list - the hitch
+            // on open the user reported. The cache is still invalidated
+            // where the app set actually changes (package and private
+            // space events, manual refresh), so a warm list stays correct.
         }
     }
     

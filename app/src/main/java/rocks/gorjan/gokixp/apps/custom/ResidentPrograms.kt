@@ -11,7 +11,7 @@ class TaskManagerProgram : WindowProgram() {
     override val name: String = "Task Manager"
     override val title: String = "Task Manager"
     override val widthDp: Int = 320
-    override val heightDp: Int = 380
+    override val heightDp: Int = 430
     override val resident: Boolean = true
 
     override fun icon(context: Context): Drawable? = PoolIcons.load(context, "game:icon_gear.png")
