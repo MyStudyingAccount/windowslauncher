@@ -265,12 +265,28 @@ data class WinPalette(
          * different name, so it follows the face when the face is replaced. Fields
          * that merely share the grey by coincidence are not in the list: the window
          * white and the selection navy are not the face, and they stay.
+         *
+         * The interior colour lays over this one step further, and only here:
+         * a palette-driven program's whole inside - its face family *and* its
+         * window white, with the hover wash that ships equal to it - is an
+         * interior surface in the sense of [InteriorStyle], so when an interior
+         * colour is set it takes the face family's place in this palette, and
+         * the window white takes it too. A palette holds colours only, so these
+         * programs get the interior colour and not the texture; the view-based
+         * programs get both, through [InteriorStyle] itself.
          */
         private fun WinPalette.styled(): WinPalette {
-            val newFace = StylePrefs.current.face ?: return this
-            fun swap(color: Int) = if (color == face) newFace else color
+            val values = StylePrefs.current
+            val newFace = values.face
+            val interior = values.interiorColor
+            if (newFace == null && interior == null) return this
+            // The surface the face family wears: the interior colour when one
+            // is set, the style face otherwise.
+            val surface = interior ?: newFace!!
+            fun swap(color: Int) = if (color == face) surface else color
+            fun swapWindow(color: Int) = if (interior != null && color == window) interior else color
             return copy(
-                face = newFace,
+                face = surface,
                 light = swap(light),
                 buttonTop = swap(buttonTop),
                 buttonBottom = swap(buttonBottom),
@@ -281,7 +297,10 @@ data class WinPalette(
                 toolbarTop = swap(toolbarTop),
                 toolbarBottom = swap(toolbarBottom),
                 paneTop = swap(paneTop),
-                paneBottom = swap(paneBottom)
+                paneBottom = swap(paneBottom),
+                window = swapWindow(window),
+                hover = swapWindow(hover),
+                hoverEnd = swapWindow(hoverEnd)
             )
         }
     }

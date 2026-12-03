@@ -37,6 +37,8 @@ object StylePrefs {
     const val KEY_FRAME_SLICE = "style_frame_slice"
     const val KEY_FRAME_MODE = "style_frame_mode"
     const val KEY_FONT_FILE = "style_font_file"
+    const val KEY_INTERIOR_COLOR = "style_interior_color"
+    const val KEY_INTERIOR_IMAGE = "style_interior_image"
 
     /** The four cut distances of the frame picture, in pixels measured on the picture itself. */
     data class Slice(val left: Int, val top: Int, val right: Int, val bottom: Int)
@@ -60,7 +62,11 @@ object StylePrefs {
         /** True when the frame picture's edges repeat instead of stretching. */
         val frameTile: Boolean = false,
         /** File name of the user's font (.ttf / .otf), inside the fonts folder. */
-        val fontFile: String? = null
+        val fontFile: String? = null,
+        /** The one colour the built-in programs' own surfaces share, when set. */
+        val interiorColor: Int? = null,
+        /** File name of the interior texture picture, inside the imported-icons folder. */
+        val interiorImage: String? = null
     ) {
         /** Any of the four title-bar gradient stops is set. */
         val hasTitleColors: Boolean
@@ -72,7 +78,12 @@ object StylePrefs {
             get() = face != null || borderDark != null || frameOuter != null
 
         val hasAny: Boolean
-            get() = hasTitleColors || hasBorderOverrides || titleText != null || frameImage != null
+            get() = hasTitleColors || hasBorderOverrides || titleText != null || frameImage != null ||
+                interiorColor != null || interiorImage != null
+
+        /** Either half of the interior style (see [InteriorStyle]) is set. */
+        val hasInterior: Boolean
+            get() = interiorColor != null || interiorImage != null
     }
 
     @Volatile
@@ -95,7 +106,9 @@ object StylePrefs {
                 frameImage = prefs.getString(KEY_FRAME_IMAGE, null)?.takeIf { it.isNotBlank() },
                 frameSlice = parseSlice(prefs.getString(KEY_FRAME_SLICE, null)),
                 frameTile = prefs.getString(KEY_FRAME_MODE, null)?.trim()?.equals("tile", ignoreCase = true) == true,
-                fontFile = prefs.getString(KEY_FONT_FILE, null)?.takeIf { it.isNotBlank() }
+                fontFile = prefs.getString(KEY_FONT_FILE, null)?.takeIf { it.isNotBlank() },
+                interiorColor = parseColor(prefs.getString(KEY_INTERIOR_COLOR, null)),
+                interiorImage = prefs.getString(KEY_INTERIOR_IMAGE, null)?.takeIf { it.isNotBlank() }
             )
         } catch (e: Exception) {
             // A value of the wrong type in the store must never take the launcher down;
