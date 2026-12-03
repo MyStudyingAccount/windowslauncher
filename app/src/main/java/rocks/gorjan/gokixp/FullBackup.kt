@@ -89,10 +89,10 @@ object FullBackup {
 
     /**
      * Keys whose file references are relative names into one of the traveling
-     * folders: the five icon-mapping keys and the frame picture name point into
-     * imported_icons, the font name into fonts. The values are already the same
-     * on every phone, so nothing is rewritten on import - the folder's contents
-     * are what travels.
+     * folders: the five icon-mapping keys, the frame picture name and the
+     * interior texture name point into imported_icons, the font name into
+     * fonts. The values are already the same on every phone, so nothing is
+     * rewritten on import - the folder's contents are what travels.
      */
     private val FOLDER_REFERENCE_KEYS = listOf(
         "custom_icons_98" to "imported_icons",
@@ -101,6 +101,7 @@ object FullBackup {
         "custom_icons_7" to "imported_icons",
         "custom_icons_31" to "imported_icons",
         "style_frame_image" to "imported_icons",
+        "style_interior_image" to "imported_icons",
         "style_font_file" to FontHelper.FONTS_DIR
     )
 

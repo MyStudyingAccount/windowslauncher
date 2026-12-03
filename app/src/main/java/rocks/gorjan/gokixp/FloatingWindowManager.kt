@@ -1,10 +1,12 @@
 package rocks.gorjan.gokixp
 
 import android.content.Context
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import rocks.gorjan.gokixp.theme.AppTheme
 import rocks.gorjan.gokixp.theme.ThemeManager
+import rocks.gorjan.gokixp.winui.InteriorStyle
 import rocks.gorjan.gokixp.winui.StylePrefs
 
 /**
@@ -55,6 +57,18 @@ class FloatingWindowManager(private val context: Context, private val container:
                 StylePrefs.current.face?.let { face ->
                     mainActivity.applyPlus95MenuColor(windowsDialog, face)
                 }
+            }
+        }
+
+        // The interior style, over the same surfaces the pass above just
+        // painted: inside a Classic window, the programs' own flat surfaces -
+        // menu bars, content grounds - take the interior colour or texture
+        // when one is set. Only the content area is walked; the frame, its
+        // title bar and its buttons are the face's business, not the
+        // interior's, and they sit outside it.
+        if (themeManager.getSelectedTheme() is AppTheme.WindowsClassic && InteriorStyle.isSet) {
+            windowsDialog.findViewById<View>(R.id.dialog_content_area)?.let { content ->
+                InteriorStyle.applyToTree(content)
             }
         }
     }
