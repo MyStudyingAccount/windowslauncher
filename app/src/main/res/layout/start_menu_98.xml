@@ -256,22 +256,54 @@
                 android:layout_marginBottom="48dp"
                 android:background="#d3cec7" />
 
-            <!-- Search Box -->
+            <!-- Quick Launch Bar. This was the Search Box's strip: it now holds a
+                 row of quick-launch icons, with search kept as the button at the
+                 row's right end. The search input is still here, hidden; tapping
+                 the button swaps the row for it, in place. -->
             <LinearLayout
+                android:id="@+id/search_bar_container"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_alignParentBottom="true"
                 android:background="#d3cec7"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
                 android:paddingLeft="4dp"
                 android:paddingTop="4dp"
                 android:paddingRight="4dp"
                 android:paddingBottom="4dp">
 
+                <LinearLayout
+                    android:id="@+id/quick_launch_row"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_weight="1"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:id="@+id/quick_launch_icons"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal" />
+
+                    <ImageView
+                        android:id="@+id/quick_launch_search_button"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:contentDescription="Search"
+                        android:padding="7dp"
+                        android:src="@drawable/ic_run_98" />
+                </LinearLayout>
+
                 <EditText
                     android:id="@+id/search_box"
                     style="@android:style/Widget.EditText"
-                    android:layout_width="match_parent"
+                    android:layout_width="0dp"
                     android:layout_height="40dp"
+                    android:layout_weight="1"
                     android:background="@drawable/search_box_background_black"
                     android:drawableStart="@drawable/ic_run_98"
                     android:drawablePadding="6dp"
@@ -284,7 +316,8 @@
                     android:textColor="#000000"
                     android:textColorHint="#444444"
                     android:textSize="14sp"
-                    android:textStyle="normal" />
+                    android:textStyle="normal"
+                    android:visibility="gone" />
             </LinearLayout>
 
         </RelativeLayout>
