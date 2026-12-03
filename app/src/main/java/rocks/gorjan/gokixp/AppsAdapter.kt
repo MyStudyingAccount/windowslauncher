@@ -12,6 +12,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
+import rocks.gorjan.gokixp.apps.custom.FolderIcons
 import rocks.gorjan.gokixp.theme.AppTheme
 import rocks.gorjan.gokixp.theme.ThemeAware
 
@@ -257,10 +258,16 @@ class AppsAdapter(
         if (holder is FolderViewHolder) {
             val folder = filteredItems[position] as StartMenuFolder
             (context as? MainActivity)?.let {
-                // Under 3.1 a folder of apps is a program group, and shows the group icon
-                holder.icon.setImageResource(
-                    if (isWin31) R.drawable.win31_group else it.themeManager.getFolderIconRes(currentTheme)
-                )
+                // Under 3.1 a folder of apps is a program group, and shows the group icon;
+                // otherwise the game's own folder picture for this folder's name (mod)
+                val gameIcon = if (isWin31) null else FolderIcons.forName(context, folder.name)
+                if (gameIcon != null) {
+                    holder.icon.setImageDrawable(gameIcon)
+                } else {
+                    holder.icon.setImageResource(
+                        if (isWin31) R.drawable.win31_group else it.themeManager.getFolderIconRes(currentTheme)
+                    )
+                }
             }
             holder.label.text = folder.name
             holder.label.setTextColor(textColors)

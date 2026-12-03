@@ -2,6 +2,7 @@ package rocks.gorjan.gokixp
 
 import android.content.Context
 import android.util.AttributeSet
+import rocks.gorjan.gokixp.apps.custom.FolderIcons
 import rocks.gorjan.gokixp.theme.AppTheme
 import rocks.gorjan.gokixp.theme.ThemeAware
 
@@ -77,6 +78,13 @@ class FolderView : DesktopIconView, ThemeAware {
     }
 
     private fun updateIcon() {
+        // Game folder pictures (mod): a folder shows the game's own icon for
+        // its name, ahead of the shell's themed folder picture
+        FolderIcons.forName(context, getDesktopIcon()?.name)?.let { gameIcon ->
+            setIconDrawable(gameIcon)
+            getDesktopIcon()?.let { desktopIcon -> desktopIcon.icon = gameIcon }
+            return
+        }
         val mainActivity = context as? MainActivity
         val iconResource = if (mainActivity != null) {
             mainActivity.themeManager.getFolderIconRes(currentTheme)

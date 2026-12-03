@@ -99,6 +99,7 @@ import rocks.gorjan.gokixp.apps.custom.DesktopDialogueView
 import rocks.gorjan.gokixp.apps.custom.DialogueProgram
 import rocks.gorjan.gokixp.apps.custom.JineEngine
 import rocks.gorjan.gokixp.apps.custom.PoolIcons
+import rocks.gorjan.gokixp.apps.custom.FolderIcons
 import rocks.gorjan.gokixp.apps.custom.ProgramRegistry
 import rocks.gorjan.gokixp.apps.custom.ResidentPrograms
 import rocks.gorjan.gokixp.apps.custom.WindowProgram
@@ -2911,6 +2912,10 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         }
 
         if(packageName.startsWith("folder_")){
+            // Game folder pictures (mod): the game's own icon for this folder's
+            // name when the folder is on the desktop list, ahead of the theme's
+            val folderName = desktopIcons.firstOrNull { it.packageName == packageName }?.name
+            FolderIcons.forName(this, folderName)?.let { return it }
             // Return appropriate folder icon based on theme
             return AppCompatResources.getDrawable(this, themeManager.getFolderIconRes(themeManager.getSelectedTheme()))
         }
@@ -4311,7 +4316,9 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         fun itemsOf(children: List<Any>): List<ContextMenuItem> = children.mapNotNull { child ->
             when (child) {
                 is StartMenuFolder -> ContextMenuItem(
-                    child.name.replace("&", "&&"), icon = folderIcon, submenu = itemsOf(child.children)
+                    child.name.replace("&", "&&"),
+                    icon = FolderIcons.forName(this, child.name) ?: folderIcon,
+                    submenu = itemsOf(child.children)
                 )
                 is AppInfo -> ContextMenuItem(
                     child.name.replace("&", "&&"), icon = child.icon,
