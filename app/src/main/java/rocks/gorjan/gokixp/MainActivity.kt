@@ -93,11 +93,14 @@ import rocks.gorjan.gokixp.agent.AgentAiSettings
 import rocks.gorjan.gokixp.agent.AgentView
 import rocks.gorjan.gokixp.agent.AiProvider
 import rocks.gorjan.gokixp.agent.TTSService
+import rocks.gorjan.gokixp.apps.custom.AmeState
 import rocks.gorjan.gokixp.apps.custom.DeclaredPrograms
 import rocks.gorjan.gokixp.apps.custom.DesktopDialogueView
 import rocks.gorjan.gokixp.apps.custom.DialogueProgram
+import rocks.gorjan.gokixp.apps.custom.JineEngine
 import rocks.gorjan.gokixp.apps.custom.PoolIcons
 import rocks.gorjan.gokixp.apps.custom.ProgramRegistry
+import rocks.gorjan.gokixp.apps.custom.ResidentPrograms
 import rocks.gorjan.gokixp.apps.custom.WindowProgram
 import rocks.gorjan.gokixp.apps.destroyer.DesktopDestroyerApp
 import rocks.gorjan.gokixp.apps.iexplore.InternetExplorerApp
@@ -1334,12 +1337,18 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         // Initialize declared custom programs (custom_programs setting)
         initializeCustomPrograms()
 
+        // Initialize the code-written resident programs (Task Manager, JINE, Webcam)
+        initializeResidentPrograms()
+
         // Set up desktop container (separate container for icons with margin)
         desktopContainer = findViewById(R.id.desktop_icons_container)
         setupDesktopPages()
 
         // Dialogue programs live on the desktop layer itself
         attachDesktopDialogues()
+
+        // Resident programs open by themselves once the desktop is up
+        desktopContainer.post { openResidentPrograms() }
 
         // Set up cursor effect
         setupCursorEffect()
@@ -2002,6 +2011,65 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             systemAppActions[program.pkg] = { program.launch(this) }
         }
         Log.d("MainActivity", "Custom programs initialized: ${programs.size} programs")
+    }
+
+    /**
+     * Registers the code-written resident programs (step 8: Task Manager,
+     * JINE, Webcam - one system around the shared AmeState). Runs after
+     * [initializeCustomPrograms]: the declared programs' rebuild only
+     * clears its own entries, and these register on top. Also brings up
+     * the shared state and the JINE engine, which run from here on.
+     */
+    private fun initializeResidentPrograms() {
+        AmeState.init(this)
+        JineEngine.init(this)
+        for (program in ResidentPrograms.all()) {
+            ProgramRegistry.register(program)
+            systemAppActions[program.pkg] = { program.launch(this) }
+        }
+        Log.d("MainActivity", "Resident programs initialized: ${ResidentPrograms.all().size} programs")
+    }
+
+    /**
+     * Opens every resident program. On first run each one gets a saved
+     * window state seeded from its preferred position, so the existing
+     * restore path in WindowsDialog puts it where it belongs (Webcam
+     * top-right, JINE on the left, Task Manager centre-low); after that,
+     * wherever the user left the window is where it comes back.
+     */
+    private fun openResidentPrograms() {
+        val residents = ProgramRegistry.all().filter { it is WindowProgram && it.resident }
+        if (residents.isEmpty()) return
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val gson = com.google.gson.Gson()
+        val type = object : com.google.gson.reflect.TypeToken<MutableMap<String, WindowState>>() {}.type
+        val states: MutableMap<String, WindowState> = try {
+            gson.fromJson(prefs.getString("window_states", "{}"), type) ?: mutableMapOf()
+        } catch (e: Exception) {
+            mutableMapOf()
+        }
+        val density = resources.displayMetrics.density
+        val screenWidthDp = (resources.displayMetrics.widthPixels / density).toInt()
+        val screenHeightDp = (resources.displayMetrics.heightPixels / density).toInt()
+        var changed = false
+        for (program in residents) {
+            val wp = program as WindowProgram
+            if (wp.pkg !in states) {
+                val pos = wp.residentPositionDp(screenWidthDp, screenHeightDp) ?: continue
+                states[wp.pkg] = WindowState(
+                    x = pos.first * density,
+                    y = pos.second * density,
+                    width = (wp.widthDp * density).toInt(),
+                    height = (wp.heightDp * density).toInt(),
+                    isMaximized = false
+                )
+                changed = true
+            }
+        }
+        if (changed) {
+            prefs.edit().putString("window_states", gson.toJson(states)).apply()
+        }
+        for (program in residents) program.launch(this)
     }
 
     /** The declared custom programs as a listable app list, parallel to [getSystemAppsList]. */
