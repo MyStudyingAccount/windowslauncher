@@ -5031,6 +5031,10 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             onConfigure = if (desktopWidgetManager.canReconfigure(view)) {
                 { hideContextMenu(); desktopWidgetManager.reconfigure(view) }
             } else null,
+            transparency = MenuStepper(
+                onDecrease = { desktopWidgetManager.changeOpacity(view, -DesktopWidgetManager.OPACITY_STEP) },
+                onIncrease = { desktopWidgetManager.changeOpacity(view, DesktopWidgetManager.OPACITY_STEP) },
+            ),
             onRemove = {
                 hideContextMenu()
                 playRecycleSound()
