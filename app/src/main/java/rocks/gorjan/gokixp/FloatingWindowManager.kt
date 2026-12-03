@@ -5,6 +5,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import rocks.gorjan.gokixp.theme.AppTheme
 import rocks.gorjan.gokixp.theme.ThemeManager
+import rocks.gorjan.gokixp.winui.StylePrefs
 
 /**
  * Manager for creating floating windows within the app's view hierarchy.
@@ -42,9 +43,19 @@ class FloatingWindowManager(private val context: Context, private val container:
                 .start()
         }
 
-        // Retint Classic gray surfaces if a Plus! 95 theme is active
-        themeManager.getActivePlus95()?.let { plus95 ->
-            (context as? MainActivity)?.applyPlus95MenuColor(windowsDialog, plus95.menuColor)
+        // Retint Classic gray surfaces if a Plus! 95 theme is active. With none
+        // active, the style interface's face plays the same part, so a styled
+        // window's flat surfaces - its content area above all - match its frame.
+        val mainActivity = context as? MainActivity
+        if (mainActivity != null) {
+            val plus95 = themeManager.getActivePlus95()
+            if (plus95 != null) {
+                mainActivity.applyPlus95MenuColor(windowsDialog, plus95.menuColor)
+            } else if (themeManager.getSelectedTheme() is AppTheme.WindowsClassic) {
+                StylePrefs.current.face?.let { face ->
+                    mainActivity.applyPlus95MenuColor(windowsDialog, face)
+                }
+            }
         }
     }
 

@@ -18,6 +18,9 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.updateLayoutParams
 import rocks.gorjan.gokixp.theme.AppTheme
 import rocks.gorjan.gokixp.theme.ThemeManager
+import rocks.gorjan.gokixp.winui.FontHelper
+import rocks.gorjan.gokixp.winui.StyleDrawables
+import rocks.gorjan.gokixp.winui.StylePrefs
 import rocks.gorjan.gokixp.winui.WinUi
 import rocks.gorjan.gokixp.winui.showMenu
 
@@ -215,12 +218,21 @@ class WindowsDialog @JvmOverloads constructor(
         xpTitleBarMiddle = findViewById(R.id.dialog_xp_title_bar_middle)
         xpTitleBarRight = findViewById(R.id.dialog_xp_title_bar_right)
         titleText = findViewById(R.id.dialog_title_text)
+        FontHelper.applyTo(titleText)
         closeButton = findViewById(R.id.dialog_close_button)
         minimizeButton = findViewById(R.id.dialog_minimize_button)
         maximizeButton = findViewById(R.id.dialog_maximize_button)
         contentArea = findViewById(R.id.dialog_content_area)
         windowIcon = findViewById(R.id.dialog_window_icon)
         setupWin31ControlMenuBox()
+
+        // The style interface, under Classic only: a frame picture if one is set,
+        // else the border rebuilt in code when its colours are set, and the title
+        // text colour. With nothing set, every line below is a no-op and the window
+        // keeps the layout's own drawables.
+        if (currentTheme is AppTheme.WindowsClassic) {
+            applyClassicWindowStyle()
+        }
 
         // Get border frame only for Windows XP theme
         if (currentTheme is AppTheme.WindowsXP || currentTheme.isAero) {
@@ -1200,6 +1212,7 @@ class WindowsDialog @JvmOverloads constructor(
         taskbarButton = LayoutInflater.from(context).inflate(buttonLayoutResId, taskbarContainer, false)
         taskbarButton?.findViewById<ImageView>(R.id.taskbar_button_icon)?.setImageResource(taskbarIconResId)
         taskbarButton?.findViewById<TextView>(R.id.taskbar_button_text)?.text = titleText.text
+        taskbarButton?.findViewById<TextView>(R.id.taskbar_button_text)?.let { FontHelper.applyTo(it) }
 
         applyPlus95TintToTaskbarButton()
 
@@ -1529,6 +1542,46 @@ class WindowsDialog @JvmOverloads constructor(
     // ——— Focus State ———
 
     /**
+     * The style interface's pieces of a Classic window's frame: the frame picture
+     * when one is set (with the contents padded in to where the picture's middle
+     * starts, since the picture is drawn inside the frame view's own bounds), else
+     * the border rebuilt in code when the border colours are set, and the title
+     * text colour. The title bar itself is [applyClassicTitleBar]'s, because it
+     * changes with focus.
+     */
+    private fun applyClassicWindowStyle() {
+        StylePrefs.current.titleText?.let { titleText.setTextColor(it) }
+
+        val frame = StyleDrawables.frameDrawable(context)
+        if (frame != null) {
+            windowFrame.background = frame
+            val insets = frame.contentInsets
+            windowFrame.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+        } else if (StylePrefs.current.hasBorderOverrides) {
+            windowFrame.background =
+                StyleDrawables.classicBorderDrawable(context, StylePrefs.current)
+        }
+    }
+
+    /**
+     * A Classic title bar under the style interface: the gradient built from the
+     * style colours when any is set, the layout's XML gradient when none is, and
+     * the style's title text colour either way.
+     */
+    private fun applyClassicTitleBar(active: Boolean) {
+        val gradient = StyleDrawables.titleBarGradient(StylePrefs.current, active)
+        if (gradient != null) {
+            titleBar.background = gradient
+        } else {
+            titleBar.setBackgroundResource(
+                if (active) R.drawable.windows_98_dialog_title_bar
+                else R.drawable.windows_98_dialog_title_bar_inactive
+            )
+        }
+        StylePrefs.current.titleText?.let { titleText.setTextColor(it) }
+    }
+
+    /**
      * Sets the window as focused (active) with active title bar background
      */
     fun setFocused() {
@@ -1547,13 +1600,10 @@ class WindowsDialog @JvmOverloads constructor(
                 // One glass frame for the whole window; the caption buttons follow activation.
                 titleBar.isActivated = true
                 windowFrame.setBackgroundResource(R.drawable.win7_window_frame)
-            } else if(currentTheme is AppTheme.WindowsClassic || currentTheme.isAero) {
-                val activeBackground = if (currentTheme is AppTheme.WindowsClassic) {
-                    R.drawable.windows_98_dialog_title_bar
-                } else {
-                    R.drawable.windows_vista_title_bar_rounded
-                }
-                titleBar.setBackgroundResource(activeBackground)
+            } else if (currentTheme is AppTheme.WindowsClassic) {
+                applyClassicTitleBar(active = true)
+            } else if (currentTheme.isAero) {
+                titleBar.setBackgroundResource(R.drawable.windows_vista_title_bar_rounded)
             }
 
             if (currentTheme is AppTheme.WindowsXP) {
@@ -1584,7 +1634,7 @@ class WindowsDialog @JvmOverloads constructor(
                 titleText.setTextColor(Color.BLACK)
             }
             else if (currentTheme is AppTheme.WindowsClassic) {
-                titleBar.setBackgroundResource(R.drawable.windows_98_dialog_title_bar_inactive)
+                applyClassicTitleBar(active = false)
             }
             else if (currentTheme is AppTheme.Windows7) {
                 titleBar.isActivated = false

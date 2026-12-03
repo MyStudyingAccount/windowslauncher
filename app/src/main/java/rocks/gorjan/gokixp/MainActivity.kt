@@ -8,7 +8,6 @@ import android.content.IntentFilter
 import android.content.pm.LauncherApps
 import android.net.Uri
 import android.graphics.Canvas
-import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -111,6 +110,9 @@ import com.google.android.gms.common.api.ApiException
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import rocks.gorjan.gokixp.theme.*
+import rocks.gorjan.gokixp.winui.FontHelper
+import rocks.gorjan.gokixp.winui.StyleDrawables
+import rocks.gorjan.gokixp.winui.StylePrefs
 import rocks.gorjan.gokixp.winui.WinMenuPopup
 import rocks.gorjan.gokixp.winui.WinMenuTracker
 import rocks.gorjan.gokixp.winui.WinUi
@@ -510,6 +512,7 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
 
     // Preferences export/import launchers
     private var pendingExportJson: String? = null
+    private var pendingExportZip: ByteArray? = null
     private var pendingImportCallback: (() -> Unit)? = null
     private lateinit var googleDriveHelper: GoogleDriveHelper
 
@@ -532,22 +535,96 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         }
     }
 
+    private val exportFullBackupLauncher = registerForActivityResult(CreateDocument("application/zip")) { uri: Uri? ->
+        uri?.let { selectedUri ->
+            try {
+                val data = pendingExportZip
+                if (data != null) {
+                    contentResolver.openOutputStream(selectedUri)?.use { outputStream ->
+                        outputStream.write(data)
+                    }
+                    showNotification("Backup", "Full backup exported successfully")
+                }
+            } catch (e: Exception) {
+                Log.e("MainActivity", "Error writing full backup file", e)
+                showNotification("Export Failed", "Export failed: ${e.message}")
+            } finally {
+                pendingExportZip = null
+            }
+        }
+    }
+
     private val importPrefsLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         uri?.let { selectedUri ->
             try {
-                val jsonString = contentResolver.openInputStream(selectedUri)?.use { inputStream ->
-                    inputStream.bufferedReader().use { it.readText() }
+                val bytes = contentResolver.openInputStream(selectedUri)?.use { inputStream ->
+                    inputStream.readBytes()
                 }
 
-                if (jsonString != null) {
-                    PrefsBackup.restore(getSharedPreferences(PREFS_NAME, MODE_PRIVATE), jsonString)
-                    recreate()
+                if (bytes != null) {
+                    // A full backup is a ZIP and says so in its first two bytes;
+                    // anything else is the ordinary JSON backup, read as before.
+                    if (FullBackup.isZip(bytes)) {
+                        importFullBackup(bytes)
+                    } else {
+                        PrefsBackup.restore(
+                            getSharedPreferences(PREFS_NAME, MODE_PRIVATE),
+                            bytes.toString(Charsets.UTF_8)
+                        )
+                        recreate()
+                    }
                 }
             } catch (e: Exception) {
                 Log.e("MainActivity", "Error importing preferences", e)
                 showNotification("Import Failed", "Import failed: ${e.message}")
             }
         }
+    }
+
+    /**
+     * Imports a full backup ZIP: the files land first, then the settings are
+     * restored with their file keys pointed at the landed files, so nothing is
+     * left pointing at the phone the backup came from. [FullBackup.parse] throws
+     * before anything is touched when the file is not a sound full backup, so a
+     * bad pick leaves the current settings exactly as they were.
+     */
+    private fun importFullBackup(bytes: ByteArray) {
+        val parsed = FullBackup.parse(bytes)
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+
+        for ((entryName, data) in parsed.payload) {
+            val target = when {
+                entryName.startsWith("files/") ->
+                    File(filesDir, entryName.removePrefix("files/"))
+                entryName.startsWith("media/") ->
+                    File(
+                        File(filesDir, FullBackup.BUNDLED_MEDIA_DIR),
+                        entryName.substringAfterLast('/')
+                    )
+                else -> null
+            } ?: continue
+            target.parentFile?.mkdirs()
+            target.writeBytes(data)
+        }
+
+        val settings = org.json.JSONObject(parsed.settingsJson)
+        for ((key, fileName) in parsed.keyFiles) {
+            val landed = File(File(filesDir, FullBackup.BUNDLED_MEDIA_DIR), fileName)
+            if (landed.isFile) {
+                settings.put(key, Uri.fromFile(landed).toString())
+            } else {
+                // The manifest promised a file the ZIP does not carry; the key
+                // must not be left pointing at the old phone.
+                settings.remove(key)
+            }
+        }
+        for (key in parsed.missingKeys) {
+            settings.remove(key)
+        }
+
+        PrefsBackup.restore(prefs, settings.toString())
+        showNotification("Import", "Full backup imported successfully")
+        recreate()
     }
 
     // Google Sign-In launcher for Google Drive
@@ -651,6 +728,10 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         private const val KEY_DESKTOP_ICONS = "desktop_icons"
         private const val KEY_DESKTOP_CURRENT_PAGE = "desktop_current_page"
         private const val KEY_PINNED_APPS = "pinned_apps"
+        private const val KEY_QUICK_LAUNCH_APPS = "quick_launch_apps"
+
+        /** How many icons the Start menu's quick-launch row holds at most. */
+        private const val MAX_QUICK_LAUNCH_APPS = 6
         private const val KEY_HIDDEN_APPS = "hidden_apps"
 
         /**
@@ -788,6 +869,12 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         // Icons the user imported from their device live here, under filesDir.
         // Icon mappings store them as "imported_icons/<file>.png" so they're told apart from asset icons.
         private const val IMPORTED_ICONS_DIR = "imported_icons"
+
+        // A third kind of icon mapping value: "asset:<file name>" names a picture in
+        // the bundled icon pool, ICON_POOL_DIR under assets. The picture ships inside
+        // the app, so it can never be missing the way an imported file can.
+        private const val ASSET_ICON_PREFIX = "asset:"
+        private const val ICON_POOL_DIR = "custom_program_icons"
 
         // Standard size icons are rendered at
         private const val ICON_SIZE_PX = 288
@@ -951,8 +1038,10 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             applyCustomWallpaperFromAssets(classicPath)
         }
 
-        // Menu colour walker — tint or untint the Windows Classic gray
-        val targetColor = plus95?.menuColor ?: ThemeManager.CLASSIC_GRAY
+        // Menu colour walker — tint or untint the Windows Classic gray. The colour
+        // it resets to is the face actually in force, so taking a Plus! theme off
+        // lands on the style interface's face when one is set, not the stock gray.
+        val targetColor = plus95?.menuColor ?: themeManager.currentClassicFace()
         val root = findViewById<View>(R.id.main_background)
         if (root != null) applyPlus95MenuColor(root, targetColor)
 
@@ -990,11 +1079,20 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         ThemeManager.PLUS95_THEMES.mapTo(mutableSetOf(ThemeManager.CLASSIC_GRAY)) { it.menuColor }
     }
 
+    /**
+     * Whether [color] marks a surface the Plus! walker may repaint: one of the
+     * colours in [plus95RepaintableColors], or the style interface's face - a
+     * surface the style has painted has to stay repaintable, or applying and then
+     * removing a Plus! theme would strand it at the wrong colour.
+     */
+    private fun isPlus95Repaintable(color: Int): Boolean =
+        color in plus95RepaintableColors || color == StylePrefs.current.face
+
     private fun tintClassicGrayBackground(view: View, newColor: Int) {
         val bg = view.background ?: return
         when (bg) {
             is android.graphics.drawable.ColorDrawable -> {
-                if (bg.color in plus95RepaintableColors) {
+                if (isPlus95Repaintable(bg.color)) {
                     view.setBackgroundColor(newColor)
                 }
             }
@@ -1019,7 +1117,7 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
     private fun gradientColorIsRepaintable(drawable: android.graphics.drawable.GradientDrawable): Boolean {
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N) return false
         val stateList = drawable.color ?: return false
-        return stateList.defaultColor in plus95RepaintableColors
+        return isPlus95Repaintable(stateList.defaultColor)
     }
 
     // ========== Theme-Specific Resource Helper Methods ==========
@@ -1076,6 +1174,21 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             AppTheme.Windows7 -> "custom_icons_7"
             AppTheme.Windows31 -> "custom_icons_31"
         }
+    }
+
+    /**
+     * The Classic border with the style interface laid over it, or null when the
+     * stock resource should be used: any other theme, or Classic with no border
+     * colours set. The border this replaces is one drawable shared by the window
+     * frames, the buttons and the Start menu, so one styled version serves all
+     * three - callers use this first and fall back to the resource of
+     * [getButtonBackgroundForCurrentTheme] / [getThemedButtonBackground].
+     */
+    fun classicBorderBackground(): Drawable? {
+        if (themeManager.getSelectedTheme() !is AppTheme.WindowsClassic) return null
+        val style = StylePrefs.current
+        if (!style.hasBorderOverrides) return null
+        return StyleDrawables.classicBorderDrawable(this, style)
     }
 
     /**
@@ -2204,6 +2317,7 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             
             // Setup search functionality
             setupSearchBox()
+            setupQuickLaunchBar()
             
             // Setup profile picture click listener for easter egg sounds
             setupProfilePictureClickListener()
@@ -3122,7 +3236,8 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             textSize = 12f
             gravity = android.view.Gravity.CENTER
             setPadding(16.dpToPx(), 8.dpToPx(), 16.dpToPx(), 8.dpToPx())
-            setBackgroundResource(buttonBackground)
+            background = classicBorderBackground()
+                ?: ContextCompat.getDrawable(this@MainActivity, buttonBackground)
             backgroundTintList = null
             isClickable = true
             isFocusable = true
@@ -3141,7 +3256,8 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             textSize = 12f
             gravity = android.view.Gravity.CENTER
             setPadding(16.dpToPx(), 8.dpToPx(), 16.dpToPx(), 8.dpToPx())
-            setBackgroundResource(buttonBackground)
+            background = classicBorderBackground()
+                ?: ContextCompat.getDrawable(this@MainActivity, buttonBackground)
             backgroundTintList = null
             isClickable = true
             isFocusable = true
@@ -3962,13 +4078,6 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
      */
     private fun showStartMenuFolder(folder: StartMenuFolder, row: View) {
         startMenuFolderMenu?.dismiss()
-        // The folder's menu takes over from the search box: the keyboard goes, and without
-        // the focus it does not come back when the menu closes or one of its programs starts.
-        if (::searchBox.isInitialized) {
-            val imm = attributionContext("system").getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            imm.hideSoftInputFromWindow(searchBox.windowToken, 0)
-            searchBox.clearFocus()
-        }
         val folderIcon = AppCompatResources.getDrawable(this, themeManager.getFolderIconRes(themeManager.getSelectedTheme()))
         fun itemsOf(children: List<Any>): List<ContextMenuItem> = children.mapNotNull { child ->
             when (child) {
@@ -4029,19 +4138,120 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         manualRefreshAppsAndDesktop()
     }
 
+    /**
+     * The Start menu's quick-launch list: package names in one comma-separated
+     * string, the same shape as the pinned apps, so a backup carries it the same
+     * way. Built-in programs (system. names) are allowed, as they are in the pins.
+     */
+    private fun getQuickLaunchApps(): List<String> {
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val stored = try {
+            prefs.getString(KEY_QUICK_LAUNCH_APPS, "") ?: ""
+        } catch (e: ClassCastException) {
+            ""
+        }
+        return stored.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    /**
+     * Fills the Classic Start menu's bottom row with the quick-launch icons.
+     *
+     * The row lives where the search box used to sit; the search box is still
+     * there, hidden, and the button at the row's right end swaps it in. Only the
+     * Classic layout has the row - the other shells keep their search box as it
+     * was - so this does nothing anywhere else.
+     */
+    private fun setupQuickLaunchBar() {
+        if (themeManager.getSelectedTheme() !is AppTheme.WindowsClassic) return
+        val iconsRow = findViewById<LinearLayout>(R.id.quick_launch_icons) ?: return
+        iconsRow.removeAllViews()
+
+        findViewById<View>(R.id.quick_launch_search_button)?.setOnClickListener {
+            expandClassicSearchBox()
+        }
+
+        val iconSize = 28.dpToPx()
+        val iconGap = 6.dpToPx()
+        getQuickLaunchApps().take(MAX_QUICK_LAUNCH_APPS).forEach { packageName ->
+            val appInfo = resolveLaunchAppInfo(packageName) ?: return@forEach
+            val iconView = ImageView(this).apply {
+                setImageDrawable(appInfo.icon)
+                contentDescription = appInfo.name
+                isClickable = true
+                layoutParams = LinearLayout.LayoutParams(iconSize, iconSize).apply {
+                    marginEnd = iconGap
+                }
+                setOnClickListener { launchQuickLaunchApp(appInfo) }
+            }
+            iconsRow.addView(iconView)
+        }
+    }
+
+    /** The app behind a quick-launch package name, resolved the way the pinned list resolves them. */
+    private fun resolveLaunchAppInfo(packageName: String): AppInfo? {
+        return try {
+            if (packageName.startsWith("system.")) {
+                getSystemAppsList().find { it.packageName == packageName }
+            } else {
+                val info = packageManager.getApplicationInfo(packageName, 0)
+                AppInfo(
+                    name = packageManager.getApplicationLabel(info).toString(),
+                    packageName = packageName,
+                    icon = getAppIcon(packageName) ?: packageManager.getApplicationIcon(info)
+                )
+            }
+        } catch (e: Exception) {
+            Log.w("MainActivity", "Quick launch: could not resolve $packageName", e)
+            null
+        }
+    }
+
+    /** Opens a quick-launch app the way tapping its row in the app list would. */
+    private fun launchQuickLaunchApp(appInfo: AppInfo) {
+        if (isSystemApp(appInfo.packageName)) {
+            launchSystemApp(appInfo.packageName)
+        } else {
+            val intent = packageManager.getLaunchIntentForPackage(appInfo.packageName)
+            if (intent != null) {
+                intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                startActivity(intent)
+            }
+        }
+        hideStartMenu()
+    }
+
+    /**
+     * Swaps the Classic Start menu's quick-launch row for the search input, in
+     * place, and brings the keyboard up - what the row's search button does, and
+     * what opening the menu with its search gesture now does too.
+     */
+    private fun expandClassicSearchBox() {
+        if (themeManager.getSelectedTheme() !is AppTheme.WindowsClassic) return
+        findViewById<View>(R.id.quick_launch_row)?.visibility = View.GONE
+        if (::searchBox.isInitialized) {
+            searchBox.visibility = View.VISIBLE
+            searchBox.requestFocus()
+            val imm = attributionContext("system")
+                .getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showSoftInput(searchBox, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    /** Puts the quick-launch row back and the search input away. */
+    private fun collapseClassicSearchBox() {
+        if (themeManager.getSelectedTheme() !is AppTheme.WindowsClassic) return
+        findViewById<View>(R.id.quick_launch_row)?.visibility = View.VISIBLE
+        if (::searchBox.isInitialized) {
+            searchBox.visibility = View.GONE
+        }
+    }
+
     private fun setupSearchBox() {
-        // A slanted face is for the hint alone: what is typed over it stands upright.
-        val hintTypeface = searchBox.typeface
-        val typedTypeface = if (hintTypeface?.isItalic == true) Typeface.create(hintTypeface, Typeface.NORMAL) else null
         searchBox.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
                 val query = s?.toString() ?: ""
-                if (typedTypeface != null) {
-                    val face = if (query.isEmpty()) hintTypeface else typedTypeface
-                    if (searchBox.typeface !== face) searchBox.typeface = face
-                }
                 // filter() reports whether the visible set actually changed, so we only pay
                 // for a scroll when the results moved.
                 if (appsAdapter?.filter(query) == true && ::appsRecyclerView.isInitialized) {
@@ -4169,8 +4379,21 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             // reaches it — tint (or reset) it here every time it opens. Passing CLASSIC_GRAY when
             // no Plus! theme is active clears any stale tint left over from a previous selection.
             if (themeManager.getSelectedTheme() is AppTheme.WindowsClassic) {
-                val menuColor = themeManager.getActivePlus95()?.menuColor ?: ThemeManager.CLASSIC_GRAY
+                val menuColor = themeManager.getActivePlus95()?.menuColor
+                    ?: themeManager.currentClassicFace()
                 applyPlus95MenuColor(startMenu, menuColor)
+
+                // The tint walk flattens the two panels' bevelled borders to the
+                // face colour; put the styled border back over them.
+                classicBorderBackground()?.let { border ->
+                    findViewById<View>(R.id.start_menu_app_list_98)?.background = border
+                    (findViewById<View>(R.id.start_banner_frame)?.parent as? View)?.background =
+                        border
+                }
+
+                // The menu always opens on the quick-launch row, with fresh icons.
+                collapseClassicSearchBox()
+                setupQuickLaunchBar()
             }
 
             // For Windows Classic theme, keep app list invisible when opened via Start button
@@ -4239,6 +4462,7 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
                 // Clear search text
                 searchBox.setText("")
             }
+            collapseClassicSearchBox()
             startMenuFolderMenu?.dismiss()
             win31MenuTracker?.close()
 
@@ -4340,8 +4564,11 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
 
             scrollAppListToTop()
 
-            // Focus search box and show keyboard
-            if (::searchBox.isInitialized) {
+            // Focus search box and show keyboard. Under Classic the input starts
+            // hidden behind the quick-launch row, so expand it first.
+            if (themeManager.getSelectedTheme() is AppTheme.WindowsClassic) {
+                expandClassicSearchBox()
+            } else if (::searchBox.isInitialized) {
                 searchBox.requestFocus()
                 val inputContext =
                     attributionContext("system")
@@ -4804,10 +5031,6 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             onConfigure = if (desktopWidgetManager.canReconfigure(view)) {
                 { hideContextMenu(); desktopWidgetManager.reconfigure(view) }
             } else null,
-            transparency = MenuStepper(
-                onDecrease = { desktopWidgetManager.changeOpacity(view, DesktopWidgetManager.OPACITY_STEP) },
-                onIncrease = { desktopWidgetManager.changeOpacity(view, -DesktopWidgetManager.OPACITY_STEP) },
-            ),
             onRemove = {
                 hideContextMenu()
                 playRecycleSound()
@@ -5902,7 +6125,8 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         val iconSetSpinner = contentView.findViewById<android.widget.Spinner>(R.id.icon_set_spinner)
         val browseRow = contentView.findViewById<LinearLayout>(R.id.browse_icon_row)
         val btnBrowseIcon = contentView.findViewById<TextView>(R.id.btn_browse_icon)
-        btnBrowseIcon.setBackgroundResource(getButtonBackgroundForCurrentTheme())
+        btnBrowseIcon.background = classicBorderBackground()
+            ?: ContextCompat.getDrawable(this, getButtonBackgroundForCurrentTheme())
 
         // Show icon type buttons for desktop icon selection
         iconTypeButtons.visibility = View.VISIBLE
@@ -6043,7 +6267,10 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             "Windows XP" to "custom_icons",
             "Windows Vista" to "custom_icons_vista",
             "Windows 7" to "custom_icons_7",
-            "Programs" to "custom_icons_programs"
+            "Programs" to "custom_icons_programs",
+            // The bundled game icon pool - the same pictures an "asset:" mapping
+            // in a settings backup names.
+            "Game Icons" to "custom_program_icons"
         )
         val iconSetAdapter = android.widget.ArrayAdapter(
             this, themeManager.getSpinnerItemLayoutRes(selectedTheme), iconSets.map { it.first }
@@ -6698,7 +6925,11 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         customIconMappings.clear()
         if (jsonString.isNotEmpty()) {
             jsonString.split(";").forEach { entry ->
-                val parts = entry.split(":")
+                // Split on the first colon only: an "asset:" value carries a second
+                // colon of its own, and cutting on every colon would drop the entry
+                // silently. Package names never contain a colon, so the old values
+                // split exactly as they did before.
+                val parts = entry.split(":", limit = 2)
                 if (parts.size == 2) {
                     customIconMappings[parts[0]] = parts[1]
                 }
@@ -6741,12 +6972,16 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
     /**
      * Loads an icon referenced by an icon mapping. Paths either point into the bundled assets
      * or, for icons the user imported from their device, into [IMPORTED_ICONS_DIR] under filesDir.
+     * An "asset:" value names a file in the bundled icon pool instead - the same pool, reached
+     * by a prefix that a settings backup can carry without the picture ever going missing.
      */
     private fun loadIconFromPath(iconPath: String): Drawable? {
-        val stream = if (iconPath.startsWith("$IMPORTED_ICONS_DIR/")) {
-            File(filesDir, iconPath).inputStream()
-        } else {
-            assets.open(iconPath)
+        val stream = when {
+            iconPath.startsWith(ASSET_ICON_PREFIX) ->
+                assets.open("$ICON_POOL_DIR/${iconPath.removePrefix(ASSET_ICON_PREFIX)}")
+            iconPath.startsWith("$IMPORTED_ICONS_DIR/") ->
+                File(filesDir, iconPath).inputStream()
+            else -> assets.open(iconPath)
         }
         return stream.use { Drawable.createFromStream(it, iconPath) }
     }
@@ -6848,9 +7083,15 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
                         "Failed to load custom icon for $packageName, falling back to default",
                         e
                     )
-                    // Remove invalid mapping
-                    customIconMappings.remove(packageName)
-                    saveCustomIconMappings()
+                    // Remove invalid mapping - but only for imported files, where a
+                    // failure means the picture is gone for good. A bundled "asset:"
+                    // picture cannot go missing; a failure there means the backup
+                    // named it wrong, and deleting the entry would throw away the
+                    // chance of a corrected backup fixing it.
+                    if (!customIconPath.startsWith(ASSET_ICON_PREFIX)) {
+                        customIconMappings.remove(packageName)
+                        saveCustomIconMappings()
+                    }
                 }
             }
         }
@@ -7105,6 +7346,16 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         val saved = prefs.getString(KEY_SCREENSAVER_CUSTOM_VIDEO, null) ?: return null
         val uri = saved.toUri()
+        // A video the full backup carried over lives in our own storage, where no
+        // grant is needed - or exists - to read it back.
+        if (uri.scheme == "file") {
+            val path = uri.path
+            return if (path != null && path.startsWith(filesDir.absolutePath) && File(path).isFile) {
+                uri
+            } else {
+                null
+            }
+        }
         val held = contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
         if (!held) {
             Log.w("MainActivity", "Lost read access to the custom screensaver video, forgetting it")
@@ -7645,11 +7896,10 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
 
         exportSettingsButton.setOnClickListener {
             playClickSound()
-            askWhereToBackUp(
-                title = "Export Settings",
-                message = "Where would you like to export your settings?",
+            askWhereToExport(
                 toLocalFile = { exportToLocalFile(prefs) },
-                toGoogleDrive = { exportToGoogleDrive(prefs) }
+                toGoogleDrive = { exportToGoogleDrive(prefs) },
+                toFullBackup = { exportFullBackupToLocalFile(prefs) }
             )
         }
 
@@ -8350,7 +8600,8 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         } else {
             R.drawable.button_xp_background
         }
-        applyButton.setBackgroundResource(buttonBackground)
+        applyButton.background = classicBorderBackground()
+            ?: ContextCompat.getDrawable(this, buttonBackground)
 
         // Apply theme fonts to the entire dialog content
         applyThemeFontsToDialog(contentView)
@@ -8532,6 +8783,54 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             days == 1L -> "Synced yesterday"
             else -> "Synced $days days ago"
         }
+    }
+
+    /**
+     * Where an export goes, with the full backup among the choices. Only export
+     * asks this; import keeps the two-way question, because an incoming file
+     * declares itself by its first bytes, not by where it came from.
+     */
+    private fun askWhereToExport(
+        toLocalFile: () -> Unit,
+        toGoogleDrive: () -> Unit,
+        toFullBackup: () -> Unit
+    ) {
+        android.app.AlertDialog.Builder(this, R.style.LightAlertDialog)
+            .setTitle("Export Settings")
+            .setItems(arrayOf("Local File", "Google Drive", "Full Backup (ZIP file)")) { _, which ->
+                when (which) {
+                    0 -> toLocalFile()
+                    1 -> toGoogleDrive()
+                    else -> toFullBackup()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun exportFullBackupToLocalFile(prefs: android.content.SharedPreferences) {
+        // Building the ZIP reads every file the settings point at; do it off the
+        // main thread, and come back to offer the file picker.
+        Thread {
+            try {
+                val built = FullBackup.build(this, prefs)
+                pendingExportZip = built.bytes
+                runOnUiThread {
+                    if (built.missingKeys.isNotEmpty()) {
+                        showNotification(
+                            "Backup",
+                            "Could not include the files for: ${built.missingKeys.joinToString(", ")}"
+                        )
+                    }
+                    exportFullBackupLauncher.launch("windows_launcher_full_backup.zip")
+                }
+            } catch (e: Exception) {
+                Log.e("MainActivity", "Error building full backup", e)
+                runOnUiThread {
+                    showNotification("Export Failed", "Export failed: ${e.message}")
+                }
+            }
+        }.start()
     }
 
     private fun exportToLocalFile(prefs: android.content.SharedPreferences) {
@@ -9066,7 +9365,8 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             textSize = 12f
             gravity = android.view.Gravity.CENTER
             setPadding(20.dpToPx(), 4.dpToPx(), 20.dpToPx(), 4.dpToPx())
-            background = ContextCompat.getDrawable(this@MainActivity, getThemedButtonBackground())
+            background = classicBorderBackground()
+                ?: ContextCompat.getDrawable(this@MainActivity, getThemedButtonBackground())
             backgroundTintList = null
             isClickable = true
             isFocusable = true
@@ -9085,7 +9385,8 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             textSize = 12f
             gravity = android.view.Gravity.CENTER
             setPadding(20.dpToPx(), 4.dpToPx(), 20.dpToPx(), 4.dpToPx())
-            background = ContextCompat.getDrawable(this@MainActivity, getThemedButtonBackground())
+            background = classicBorderBackground()
+                ?: ContextCompat.getDrawable(this@MainActivity, getThemedButtonBackground())
             backgroundTintList = null
             isClickable = true
             isFocusable = true
@@ -9627,15 +9928,9 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         windowsDialog.setSaveState(false)
 
         // Set window size based on theme
-        // Each size is program_wmp_*'s fixed size plus that theme's chrome, so the screenshot
-        // isn't shrunk out from under the controls laid over it. 3.1 shares the 98 layout but
-        // has a thicker frame (5dp all round, 19dp caption) than 98's (2dp, 18dp caption).
         when {
-            themeManager.isWin31Theme() -> {
-                windowsDialog.setWindowSize(292, 421)
-            }
             themeManager.isClassicTheme() -> {
-                windowsDialog.setWindowSize(286, 414)
+                windowsDialog.setWindowSize(286, 412)
             }
             themeManager.isXPTheme() -> {
                 windowsDialog.setWindowSize(384, 262)
@@ -10636,6 +10931,11 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
     }
 
     private fun applyThemeFontsToDialog(contentView: View) {
+        // A font file set through the style interface replaces the theme's font here too.
+        FontHelper.customTypeface(this)?.let { custom ->
+            applyFontToAllTextViews(contentView, custom)
+            return
+        }
         val fontResId = fontManager.getFontFamilyRes(themeManager.getSelectedTheme())
 
         val typeface = try {
@@ -10660,6 +10960,9 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
 
     // Helper methods for theme-based font management
     fun getThemePrimaryFont(): android.graphics.Typeface? {
+        // A font file set through the style interface replaces the theme's fonts,
+        // everywhere this getter (and the one below) is the source.
+        FontHelper.customTypeface(this)?.let { return it }
         val typedValue = android.util.TypedValue()
         return if (theme.resolveAttribute(R.attr.primaryFontFamily, typedValue, true)) {
             androidx.core.content.res.ResourcesCompat.getFont(this, typedValue.resourceId)
@@ -10669,6 +10972,7 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
     }
 
     private fun getThemeSecondaryFont(): android.graphics.Typeface? {
+        FontHelper.customTypeface(this)?.let { return it }
         val typedValue = android.util.TypedValue()
         return if (theme.resolveAttribute(R.attr.secondaryFontFamily, typedValue, true)) {
             androidx.core.content.res.ResourcesCompat.getFont(this, typedValue.resourceId)
@@ -10720,6 +11024,15 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         dateDay = findViewById(R.id.date_day)
         dateOrdinal = findViewById(R.id.date_ordinal)
         clockTime = findViewById(R.id.clock_time)
+
+        // The taskbar's texts take their fonts from their layouts, not from the
+        // theme font getters, so a user font is walked over them here. This runs
+        // again every time the taskbar is rebuilt, so theme changes keep it.
+        FontHelper.customTypeface(this)?.let { custom ->
+            findViewById<View>(R.id.taskbar_container)?.let { taskbar ->
+                applyFontToAllTextViews(taskbar, custom)
+            }
+        }
 
         // Reinitialize update icon and restore its state
         updateIcon = findViewById(R.id.update_icon)
