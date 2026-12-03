@@ -1,6 +1,15 @@
 # Windows Launcher (mod fork) - build an installable APK on GitHub Actions.
 #
+# v2 changes (2026-12-02): the first empty build (run #1) died in 22 seconds at
+# "Set up the Android SDK" (android-actions/setup-android@v3) before compiling
+# anything - that action downloads its own command-line tools and that download
+# failed. This version drops the action entirely: GitHub's Ubuntu runners
+# already ship a full Android SDK, so we point at it and install the two
+# components the project compiles against with its own sdkmanager.
+#
 # Where this file goes in the fork:  .github/workflows/build.yml
+# (open that file in the GitHub web editor, select all, paste this over it,
+# commit directly to main - a new run starts automatically.)
 #
 # What it produces on every run (see the run's "Artifacts" section):
 #   - windows-launcher-debug : app-debug.apk, signed with the Android debug key.
@@ -21,9 +30,9 @@
 #   2. Base64-encode it:  base64 -w0 mod.keystore   (macOS: base64 -i mod.keystore)
 #   3. In the fork: Settings -> Secrets and variables -> Actions -> New secret:
 #        KEYSTORE_B64       = the base64 text from step 2
-#        KEYSTORE_PASSWORD  = the keystore password
+#        KEYSTORE_PASSWORD  = the store password from step 1
 #        KEY_ALIAS          = mod (the alias from step 1)
-#        KEY_PASSWORD       = the key password (often the same as the keystore's)
+#        KEY_PASSWORD       = the key password from step 1
 #   Keep the mod.keystore file itself somewhere safe and private. If you lose
 #   it, no future build can ever be installed over the ones signed with it.
 #
@@ -45,6 +54,10 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # GitHub's Ubuntu runners already ship an Android SDK here.
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - name: Check out the fork
         uses: actions/checkout@v4
@@ -55,11 +68,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up the Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install the SDK components this project compiles against
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          yes | sdkmanager --licenses || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
       - name: Build debug and release APKs
         run: |
