@@ -24,9 +24,13 @@ import java.util.Random
  * provides the frame, so this view draws only the content: the four stat
  * rows and the explanation box for the tapped row.
  *
- * Labels, explanations, colours and the drift rules are the standalone's,
- * unchanged. Values are invented and drift only while the view is on
- * screen (attached); nothing runs in the background.
+ * Labels, explanations and colours are the standalone's, unchanged. The
+ * values themselves live in [AmeState] - the one shared copy the resident
+ * programs communicate through - and this view is a window onto them: it
+ * reads them for drawing and, while it is on screen, ticks the drift
+ * (the standalone's rules, now in AmeState.tick()) once a second. The
+ * constructor's start values only seed the shared state on the very
+ * first run; after that the state is what it is, whoever asks.
  */
 class StatsView(
     context: Context,
@@ -46,10 +50,6 @@ class StatsView(
     private var rowHeight = 0f
 
     private val rnd = Random()
-    private var followers = followersStart
-    private var stress = clamp(stressStart)
-    private var affection = clamp(affectionStart)
-    private var darkness = clamp(darknessStart)
     private val stressHist = mutableListOf<Int>()
     private val affectionHist = mutableListOf<Int>()
     private val darknessHist = mutableListOf<Int>()
@@ -60,10 +60,18 @@ class StatsView(
     private val ticker = object : Runnable {
         override fun run() {
             if (!ticking) return
-            step()
+            AmeState.tick()
+            push(stressHist, AmeState.stress)
+            push(affectionHist, AmeState.love)
+            push(darknessHist, AmeState.yami)
             invalidate()
             handler.postDelayed(this, 1000)
         }
+    }
+
+    // Another program changed the state: redraw with the new numbers.
+    private val stateListener: (String) -> Unit = { what ->
+        if (what == AmeState.WHAT_STATS) invalidate()
     }
 
     init {
@@ -72,10 +80,12 @@ class StatsView(
         text.isAntiAlias = false
         bmpPaint.isFilterBitmap = false
         text.typeface = FontHelper.customTypeface(context) ?: Typeface.MONOSPACE
+        AmeState.init(context)
+        AmeState.seedIfNeeded(followersStart, stressStart, affectionStart, darknessStart)
         for (i in ICON_FILES.indices) icons[i] = loadAsset(ICON_FILES[i])
-        seedHistory(stressHist, stress)
-        seedHistory(affectionHist, affection)
-        seedHistory(darknessHist, darkness)
+        seedHistory(stressHist, AmeState.stress)
+        seedHistory(affectionHist, AmeState.love)
+        seedHistory(darknessHist, AmeState.yami)
     }
 
     private fun loadAsset(name: String): Bitmap? = try {
@@ -90,6 +100,7 @@ class StatsView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        AmeState.addListener(stateListener)
         if (!ticking) {
             ticking = true
             handler.postDelayed(ticker, 1000)
@@ -99,32 +110,8 @@ class StatsView(
     override fun onDetachedFromWindow() {
         ticking = false
         handler.removeCallbacks(ticker)
+        AmeState.removeListener(stateListener)
         super.onDetachedFromWindow()
-    }
-
-    /** One second of plausible, entirely fake drift - the standalone's rules, unchanged. */
-    private fun step() {
-        // Followers only ever creep up, a few at a time.
-        if (rnd.nextFloat() < 0.35f) {
-            followers += 1 + rnd.nextInt(5)
-        }
-        // Stress creeps up more often than it falls.
-        var r = rnd.nextFloat()
-        if (r < 0.45f) stress++ else if (r < 0.60f) stress--
-        stress = clamp(stress)
-        push(stressHist, stress)
-        // Affection just wobbles around the middle.
-        r = rnd.nextFloat()
-        if (r < 0.30f) affection++ else if (r < 0.60f) affection--
-        if (affection > 70 && rnd.nextBoolean()) affection--
-        if (affection < 30 && rnd.nextBoolean()) affection++
-        affection = clamp(affection)
-        push(affectionHist, affection)
-        // Mental darkness rises slowly and rarely falls.
-        r = rnd.nextFloat()
-        if (r < 0.22f) darkness++ else if (r < 0.27f) darkness--
-        darkness = clamp(darkness)
-        push(darknessHist, darkness)
     }
 
     private fun push(hist: MutableList<Int>, v: Int) {
@@ -192,15 +179,15 @@ class StatsView(
             text.color = NUMBER_PURPLE
             text.textSize = 29f * u
             canvas.drawText(
-                NumberFormat.getNumberInstance(Locale.US).format(followers),
+                NumberFormat.getNumberInstance(Locale.US).format(AmeState.followers),
                 79f * u, top + 62f * u, text
             )
             return
         }
         val value = when (i) {
-            1 -> stress
-            2 -> affection
-            else -> darkness
+            1 -> AmeState.stress
+            2 -> AmeState.love
+            else -> AmeState.yami
         }
         val hist = when (i) {
             1 -> stressHist

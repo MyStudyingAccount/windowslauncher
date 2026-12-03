@@ -35,6 +35,21 @@ abstract class WindowProgram : Program {
     open val widthDp: Int = 440
     open val heightDp: Int = 340
 
+    /**
+     * A resident program is opened by the launcher itself at startup and
+     * stays part of the desktop (the step-8 system: Task Manager, JINE,
+     * Webcam). Closing its window is still the user's choice; it reopens
+     * on the next start and is always in the program list.
+     */
+    open val resident: Boolean = false
+
+    /**
+     * First-run window position (top-left corner, dp) for a resident
+     * program; null centres the window. Only used while the window has
+     * no saved state - once the user moves it, the saved position wins.
+     */
+    open fun residentPositionDp(screenWidthDp: Int, screenHeightDp: Int): Pair<Int, Int>? = null
+
     abstract fun buildView(activity: MainActivity): View
     open fun onWindowClosed() {}
 
