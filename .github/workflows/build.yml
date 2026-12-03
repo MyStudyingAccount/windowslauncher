@@ -54,6 +54,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       # GitHub's Ubuntu runners already ship an Android SDK here.
       ANDROID_HOME: /usr/local/lib/android/sdk
@@ -117,3 +119,17 @@ jobs:
           name: windows-launcher-release-signed
           path: app/build/outputs/apk/release/app-release-signed.apk
           if-no-files-found: ignore
+
+      # Artifacts always come wrapped in a zip, which is a nuisance on the
+      # phone. Publish the debug APK as a release asset instead: release
+      # assets are served as the raw file, so the "latest" release page is a
+      # direct .apk download with a stable URL:
+      #   https://github.com/MyStudyingAccount/windowslauncher/releases/download/latest/app-debug.apk
+      - name: Publish the debug APK as a direct-download release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest app/build/outputs/apk/debug/app-debug.apk \
+            --title "Latest build" \
+            --notes "Newest debug build from the main branch. Download app-debug.apk and install it directly - no zip to unpack."
