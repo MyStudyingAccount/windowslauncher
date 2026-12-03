@@ -65,10 +65,14 @@ class FloatingWindowManager(private val context: Context, private val container:
         // menu bars, content grounds - take the interior colour or texture
         // when one is set. Only the content area is walked; the frame, its
         // title bar and its buttons are the face's business, not the
-        // interior's, and they sit outside it.
+        // interior's, and they sit outside it. The slice pass after it
+        // recolours the pre-drawn picture strips (the Explorer's toolbar
+        // and status strips, the Notepad's status strip) the flat pass
+        // cannot touch, brightness-preservingly, toward the colour.
         if (themeManager.getSelectedTheme() is AppTheme.WindowsClassic && InteriorStyle.isSet) {
             windowsDialog.findViewById<View>(R.id.dialog_content_area)?.let { content ->
                 InteriorStyle.applyToTree(content)
+                InteriorStyle.applyToSlicesInTree(content)
             }
         }
     }

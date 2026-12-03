@@ -739,7 +739,7 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         private const val KEY_PINNED_APPS = "pinned_apps"
         private const val KEY_QUICK_LAUNCH_APPS = "quick_launch_apps"
 
-        /** How many icons the Start menu's quick-launch row holds at most. */
+        /** How many icons the taskbar's quick-launch row holds at most. */
         private const val MAX_QUICK_LAUNCH_APPS = 6
         private const val KEY_HIDDEN_APPS = "hidden_apps"
 
@@ -761,8 +761,17 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         )
         private val ACCESSORIES_OWN =
             listOf("system.clock", "system.internet_explorer", "system.notepad", "system.paint", "system.explorer")
+        /**
+         * The resident custom programs (step 8) are the launcher's own too, so
+         * they are filed under Accessories with the built-ins instead of being
+         * left to the flat all-apps list (step 9: closed windows had no
+         * visible way back in - the flat list buries three entries among
+         * every installed app on the phone).
+         */
+        private val ACCESSORIES_CUSTOM =
+            listOf("custom.jine", "custom.taskmgr", "custom.webcam")
         private val ACCESSORIES_PROGRAMS =
-            (ACCESSORIES_ENTERTAINMENT + ACCESSORIES_GAMES + ACCESSORIES_OWN).toSet()
+            (ACCESSORIES_ENTERTAINMENT + ACCESSORIES_GAMES + ACCESSORIES_OWN + ACCESSORIES_CUSTOM).toSet()
 
         /** Which of [RETIRED_SYSTEM_APPS] have already been swept out of the user's arrangement. */
         private const val KEY_RETIRED_APPS_PURGED = "retired_system_apps_purged"
@@ -1992,8 +2001,8 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
 
     /**
      * Declared custom programs, the parallel registration next to
-     * [initializeSystemApps]: read the custom_programs setting (a built-in
-     * example declaration stands in when the setting is absent entirely),
+     * [initializeSystemApps]: read the custom_programs setting (absent
+     * means no declared programs at all - there is no built-in example),
      * validate it entry by entry - [DeclaredPrograms.parse] skips the bad
      * ones - and register each survivor in the program registry and in the
      * same action table the system apps use, under its custom. name. From
@@ -2004,7 +2013,7 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
     private fun initializeCustomPrograms() {
         ProgramRegistry.clearDeclared()
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        val raw = prefs.getString(DeclaredPrograms.KEY, null) ?: DeclaredPrograms.DEFAULT_JSON
+        val raw = prefs.getString(DeclaredPrograms.KEY, null)
         val programs = DeclaredPrograms.parse(raw, systemAppActions.keys)
         for (program in programs) {
             ProgramRegistry.register(program)
@@ -2505,7 +2514,6 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             
             // Setup search functionality
             setupSearchBox()
-            setupQuickLaunchBar()
             
             // Setup profile picture click listener for easter egg sounds
             setupProfilePictureClickListener()
@@ -4267,6 +4275,7 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         programs(ACCESSORIES_ENTERTAINMENT).takeIf { it.isNotEmpty() }?.let { children.add(StartMenuFolder("Entertainment", it)) }
         programs(ACCESSORIES_GAMES).takeIf { it.isNotEmpty() }?.let { children.add(StartMenuFolder("Games", it)) }
         children.addAll(programs(ACCESSORIES_OWN))
+        children.addAll(programs(ACCESSORIES_CUSTOM))
         return if (children.isEmpty()) null else StartMenuFolder("Accessories", children)
     }
 
@@ -4337,7 +4346,7 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
     }
 
     /**
-     * The Start menu's quick-launch list: package names in one comma-separated
+     * The taskbar's quick-launch list: package names in one comma-separated
      * string, the same shape as the pinned apps, so a backup carries it the same
      * way. Built-in programs (system. names) are allowed, as they are in the pins.
      */
@@ -4352,26 +4361,32 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
     }
 
     /**
-     * Fills the Classic Start menu's bottom row with the quick-launch icons.
+     * Fills the taskbar's quick-launch row with the quick-launch icons.
      *
-     * The row lives where the search box used to sit; the search box is still
-     * there, hidden, and the button at the row's right end swaps it in. Only the
-     * Classic layout has the row - the other shells keep their search box as it
-     * was - so this does nothing anywhere else.
+     * Step 3 put this row at the bottom of the Classic Start menu; step 9
+     * moved it where quick launch belongs: on the taskbar, right of the
+     * Start button, ahead of the window buttons (the shell appends those
+     * to the same strip, behind this row). The row's container exists only
+     * in the Classic taskbar layout - the other shells' taskbars have no
+     * such container, so they stay exactly as they were. Rebuilt on every
+     * taskbar (re)inflation, and hidden while the list is empty or nothing
+     * in it resolves, so an unused row never eats window-button space.
      */
-    private fun setupQuickLaunchBar() {
-        if (themeManager.getSelectedTheme() !is AppTheme.WindowsClassic) return
-        val iconsRow = findViewById<LinearLayout>(R.id.quick_launch_icons) ?: return
-        iconsRow.removeAllViews()
+    private fun setupTaskbarQuickLaunch() {
+        val row = findViewById<LinearLayout>(R.id.taskbar_quick_launch) ?: return
+        row.removeAllViews()
 
-        findViewById<View>(R.id.quick_launch_search_button)?.setOnClickListener {
-            expandClassicSearchBox()
+        val apps = getQuickLaunchApps().take(MAX_QUICK_LAUNCH_APPS)
+            .mapNotNull { resolveLaunchAppInfo(it) }
+        if (apps.isEmpty()) {
+            row.visibility = View.GONE
+            return
         }
+        row.visibility = View.VISIBLE
 
         val iconSize = 28.dpToPx()
         val iconGap = 6.dpToPx()
-        getQuickLaunchApps().take(MAX_QUICK_LAUNCH_APPS).forEach { packageName ->
-            val appInfo = resolveLaunchAppInfo(packageName) ?: return@forEach
+        apps.forEach { appInfo ->
             val iconView = ImageView(this).apply {
                 setImageDrawable(appInfo.icon)
                 contentDescription = appInfo.name
@@ -4381,8 +4396,20 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
                 }
                 setOnClickListener { launchQuickLaunchApp(appInfo) }
             }
-            iconsRow.addView(iconView)
+            row.addView(iconView)
         }
+
+        // The groove the real taskbar draws between the quick-launch icons
+        // and the window buttons - the same separator picture the Start
+        // button carries on its own right side.
+        val separator = ImageView(this).apply {
+            setImageResource(R.drawable.start_button_separator_98)
+            scaleType = ImageView.ScaleType.FIT_XY
+            layoutParams = LinearLayout.LayoutParams(
+                10.dpToPx(), LinearLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        row.addView(separator)
     }
 
     /** The app behind a quick-launch package name, resolved the way the pinned list resolves them. */
@@ -4415,33 +4442,9 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
                 startActivity(intent)
             }
         }
-        hideStartMenu()
-    }
-
-    /**
-     * Swaps the Classic Start menu's quick-launch row for the search input, in
-     * place, and brings the keyboard up - what the row's search button does, and
-     * what opening the menu with its search gesture now does too.
-     */
-    private fun expandClassicSearchBox() {
-        if (themeManager.getSelectedTheme() !is AppTheme.WindowsClassic) return
-        findViewById<View>(R.id.quick_launch_row)?.visibility = View.GONE
-        if (::searchBox.isInitialized) {
-            searchBox.visibility = View.VISIBLE
-            searchBox.requestFocus()
-            val imm = attributionContext("system")
-                .getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            imm.showSoftInput(searchBox, InputMethodManager.SHOW_IMPLICIT)
-        }
-    }
-
-    /** Puts the quick-launch row back and the search input away. */
-    private fun collapseClassicSearchBox() {
-        if (themeManager.getSelectedTheme() !is AppTheme.WindowsClassic) return
-        findViewById<View>(R.id.quick_launch_row)?.visibility = View.VISIBLE
-        if (::searchBox.isInitialized) {
-            searchBox.visibility = View.GONE
-        }
+        // The row sits on the taskbar now, where the Start menu is usually
+        // closed; only close it when it is actually up.
+        if (isStartMenuVisible) hideStartMenu()
     }
 
     private fun setupSearchBox() {
@@ -4589,9 +4592,6 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
                         border
                 }
 
-                // The menu always opens on the quick-launch row, with fresh icons.
-                collapseClassicSearchBox()
-                setupQuickLaunchBar()
             }
 
             // For Windows Classic theme, keep app list invisible when opened via Start button
@@ -4660,7 +4660,6 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
                 // Clear search text
                 searchBox.setText("")
             }
-            collapseClassicSearchBox()
             startMenuFolderMenu?.dismiss()
             win31MenuTracker?.close()
 
@@ -4762,11 +4761,8 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
 
             scrollAppListToTop()
 
-            // Focus search box and show keyboard. Under Classic the input starts
-            // hidden behind the quick-launch row, so expand it first.
-            if (themeManager.getSelectedTheme() is AppTheme.WindowsClassic) {
-                expandClassicSearchBox()
-            } else if (::searchBox.isInitialized) {
+            // Focus search box and show keyboard.
+            if (::searchBox.isInitialized) {
                 searchBox.requestFocus()
                 val inputContext =
                     attributionContext("system")
@@ -11358,6 +11354,11 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
 
         // Set up gesture bar toggle functionality
         setupGestureBarToggle()
+
+        // Fill the taskbar's quick-launch row (step 9). Only the Classic
+        // taskbar layout has the row's container; everywhere else this
+        // finds nothing and does nothing.
+        setupTaskbarQuickLaunch()
     }
 
     private fun playStartupSound() {
