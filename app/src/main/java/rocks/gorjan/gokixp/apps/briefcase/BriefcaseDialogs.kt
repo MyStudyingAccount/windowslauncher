@@ -249,7 +249,8 @@ object BriefcaseDialogs {
         typeface = font(activity)
         gravity = Gravity.CENTER
         setPadding(dp(activity, 16), dp(activity, 4), dp(activity, 16), dp(activity, 4))
-        background = ContextCompat.getDrawable(activity, activity.getThemedButtonBackground())
+        background = activity.classicBorderBackground()
+            ?: ContextCompat.getDrawable(activity, activity.getThemedButtonBackground())
         backgroundTintList = null
         isClickable = true
         isFocusable = true
