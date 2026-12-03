@@ -1,6 +1,7 @@
 package rocks.gorjan.gokixp.winui.dialog
 
 import rocks.gorjan.gokixp.R
+import rocks.gorjan.gokixp.theme.AppTheme
 import rocks.gorjan.gokixp.winui.WinPalette
 
 /**
@@ -11,6 +12,13 @@ import rocks.gorjan.gokixp.winui.WinPalette
  * and greyed-out text is embossed rather than merely grey.
  */
 object ClassicSkin : WinSkin(WinPalette.CLASSIC) {
+
+    /**
+     * Taken afresh on every access rather than bound once: the palette is where the
+     * style interface's face colour lands, and this object is created long before
+     * any particular read of the settings could be trusted to be the last one.
+     */
+    override val pal: WinPalette get() = WinPalette.of(AppTheme.WindowsClassic)
 
     override val fontRes = R.font.micross_block
     override val embossDisabledText = true

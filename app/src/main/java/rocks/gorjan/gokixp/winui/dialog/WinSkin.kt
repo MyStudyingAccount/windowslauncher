@@ -17,7 +17,15 @@ import rocks.gorjan.gokixp.winui.WinPalette
  * Everything a skin is handed is in design pixels, or in device pixels already converted from
  * them, so a skin never has to think about screen density.
  */
-abstract class WinSkin(val pal: WinPalette) {
+abstract class WinSkin(private val basePal: WinPalette) {
+
+    /**
+     * The palette this skin paints with. Fixed at [basePal] for every shell but
+     * Classic, whose skin overrides this to take the palette afresh on each access -
+     * the Classic palette is the one the style interface can lay new colours over,
+     * and a skin is a singleton that outlives any one read of the settings.
+     */
+    open val pal: WinPalette get() = basePal
 
     // ---- Palette, as the controls need it -------------------------------------------------
 
