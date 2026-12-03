@@ -71,28 +71,36 @@ object JineData {
  * replaced. In the game, story events push her messages one by one (each
  * after a typing delay of 200 ms per Chinese character), present the
  * player's written replies as options at set points, and let the player
- * send stamps she answers from a canned pool. There is no story on a
- * desktop, so the flow is simply the LineMaster table in order: her rows
- * arrive in small bursts on a timer (a change in her stats nudges the
- * next burst sooner), consecutive player rows sharing a base id are one
- * option set, and stamps can be sent whenever the window is open. Her
- * wording, the typing delay, the per-message read delay and the stamp
- * reply pools are the game's own, extracted from LineMaster.
+ * send stamps she answers from a canned pool.
+ *
+ * The desktop has no story, so step 9 replaced step 8's steady drip of
+ * table rows with the game's own daily rhythm: once a day, on the first
+ * launcher start of that date (tracked by the ame_jine_last_day key, so
+ * restarts the same day never repeat it), she sends ONE message, picked
+ * at random from her single messages in the LineMaster table - never a
+ * player row, never an option-group member: if the row the pick lands on
+ * is directly followed by an option set, that set is presented and waits
+ * for the player's tap, and nothing follows it automatically. After that
+ * the only new messages are her stamp replies, drawn from the game's
+ * per-stamp pools exactly as before. Her wording, the typing delay, the
+ * per-message read delay and the stamp reply pools are the game's own,
+ * extracted from LineMaster.
  *
  * Progress and history live in the settings store (ame_jine_*), so the
  * conversation survives restarts. The engine only runs while the
- * launcher process lives.
+ * launcher process lives - which is also why the daily message waits
+ * for a launch: a process left running across midnight sends it on the
+ * next start, not at midnight.
  */
 object JineEngine {
     private const val TAG = "JineEngine"
     private const val KEY_NEXT = "ame_jine_next"
     private const val KEY_HISTORY = "ame_jine_history"
+    private const val KEY_LAST_DAY = "ame_jine_last_day"
     private const val PREFS_NAME = "taskbar_widget_prefs"
 
     private const val HISTORY_CAP = 300
-    private const val BURST_MAX = 5
     private const val TYPING_MS_PER_CHAR = 200L
-    private const val OPTION_PAUSE_MS = 3_000L
 
     private var appContext: Context? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -101,7 +109,13 @@ object JineEngine {
 
     val history = mutableListOf<JineEntry>()
 
-    /** Index into [JineData.flow] of the next row not yet delivered. */
+    /**
+     * Where the last delivered flow row sits in [JineData.flow], plus one.
+     * No longer a schedule - nothing is delivered in table order any more -
+     * it only remembers where the daily message came from, so an option
+     * set directly behind it can be found and a parked set survives a
+     * restart.
+     */
     var nextIndex: Int = 0
         private set
 
@@ -115,23 +129,12 @@ object JineEngine {
     private var typingCurrent: Pending? = null
     private var typingEndsAt = 0L
     private var optionsWaiting = false
-    private var burstCount = 0
-    private var nextBurstAt = 0L
     private var started = false
 
     private val tick = object : Runnable {
         override fun run() {
             step()
             handler.postDelayed(this, TICK_MS)
-        }
-    }
-
-    private val statsListener: (String) -> Unit = { what ->
-        if (what == AmeState.WHAT_STATS) {
-            // Her numbers moved: bring the next burst closer, like the
-            // game's events clustering around things happening to her.
-            val now = SystemClock.uptimeMillis()
-            if (nextBurstAt > now + STATS_NUDGE_MS) nextBurstAt = now + STATS_NUDGE_MS
         }
     }
 
@@ -159,12 +162,35 @@ object JineEngine {
         if (nextIndex < JineData.flow.size && JineData.flow[nextIndex].speaker == "pi") {
             optionsWaiting = true
         }
-        nextBurstAt = SystemClock.uptimeMillis() + FIRST_BURST_DELAY_MS
-        AmeState.addListener(statsListener)
+        // The day's message: on the first start of a new date she sends
+        // one random message of her own. The date is written before the
+        // message goes out, so no restart the same day can send it twice.
+        val today = java.time.LocalDate.now().toString()
+        if (prefs.getString(KEY_LAST_DAY, null) != today) {
+            prefs.edit().putString(KEY_LAST_DAY, today).apply()
+            enqueueDailyMessage()
+        }
         if (!started) {
             started = true
             handler.postDelayed(tick, TICK_MS)
         }
+    }
+
+    /**
+     * Picks the day's message at random from her single rows in the table.
+     * Player rows never qualify (they are replies, not openers) and neither
+     * do option-group members - those are player rows by construction, so
+     * the speaker test already leaves them out; separator rows were dropped
+     * when the table was extracted, so every "ame" row here is a message
+     * she can open with.
+     */
+    private fun enqueueDailyMessage() {
+        val flow = JineData.flow
+        val candidates = flow.indices.filter { flow[it].speaker == "ame" }
+        if (candidates.isEmpty()) return
+        val index = candidates[rnd.nextInt(candidates.size)]
+        val row = flow[index]
+        typingQueue.addLast(Pending(row.body, row.image, index))
     }
 
     fun addUiListener(listener: () -> Unit) {
@@ -198,6 +224,14 @@ object JineEngine {
                 if (current.flowIndex != null) {
                     nextIndex = current.flowIndex + 1
                     save()
+                    // An option set directly behind the day's message is
+                    // presented next and then waits for the player - the
+                    // one place the table's order still matters.
+                    if (nextIndex < JineData.flow.size &&
+                        JineData.flow[nextIndex].speaker == "pi"
+                    ) {
+                        optionsWaiting = true
+                    }
                 }
                 notifyUi()
             }
@@ -214,28 +248,9 @@ object JineEngine {
             presentOptions()
             return
         }
-        if (now >= nextBurstAt) deliverBurst(now)
-    }
-
-    private fun deliverBurst(now: Long) {
-        val flow = JineData.flow
-        var enqueued = 0
-        while (nextIndex + enqueued < flow.size) {
-            val row = flow[nextIndex + enqueued]
-            if (row.speaker == "pi") {
-                optionsWaiting = true
-                break
-            }
-            if (enqueued >= BURST_MAX) break
-            typingQueue.addLast(Pending(row.body, row.image, nextIndex + enqueued))
-            enqueued++
-        }
-        burstCount = enqueued
-        nextBurstAt = now + BURST_GAP_MIN_MS + rnd.nextInt(BURST_GAP_SPREAD_MS)
-        if (nextIndex >= flow.size) {
-            // The table is done; the conversation simply stops growing.
-            nextBurstAt = Long.MAX_VALUE
-        }
+        // Nothing else is ever scheduled: no bursts, no timers. The next
+        // message of hers is tomorrow's, or a stamp reply the player
+        // triggers.
     }
 
     private fun optionSetAt(start: Int): List<JineRow> {
@@ -279,15 +294,14 @@ object JineEngine {
         nextIndex += set.size
         save()
         notifyUi()
-        // Her read receipt lands after the message's own delay.
+        // Her read receipt lands after the message's own delay. Nothing
+        // is scheduled after the player's reply - she speaks again only
+        // when the player sends another stamp, or tomorrow.
         handler.postDelayed({
             entry.read = true
             save()
             notifyUi()
         }, entry.kidokuMs)
-        // The conversation resumes after a short pause; her typing delays pace it.
-        burstCount = 0
-        nextBurstAt = SystemClock.uptimeMillis() + OPTION_PAUSE_MS
     }
 
     /**
@@ -370,9 +384,5 @@ object JineEngine {
     }
 
     private const val TICK_MS = 400L
-    private const val FIRST_BURST_DELAY_MS = 6_000L
-    private const val BURST_GAP_MIN_MS = 30_000L
-    private const val BURST_GAP_SPREAD_MS = 30_000
-    private const val STATS_NUDGE_MS = 20_000L
     private const val STAMP_REPLY_DELAY_MS = 1_200L
 }

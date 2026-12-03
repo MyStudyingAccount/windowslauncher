@@ -21,8 +21,8 @@ class WebcamProgram : WindowProgram() {
     override val pkg: String = "custom.webcam"
     override val name: String = "Webcam"
     override val title: String = "Webcam"
-    override val widthDp: Int = 400
-    override val heightDp: Int = 300
+    override val widthDp: Int = 320
+    override val heightDp: Int = 240
     override val resident: Boolean = true
 
     override fun icon(context: Context): Drawable? = PoolIcons.load(context, "game:icon_ame.png")
@@ -196,6 +196,7 @@ class WebcamView(context: Context) : FrameLayout(context) {
     private var oneshotEndAt = 0L
     private var preOneshotAnim: String = ""
     private var preOneshotMode = Mode.FACE
+    private var preOneshotElapsedMs = 0L
 
     private var backgroundForFollowers: Long = -1
 
@@ -254,11 +255,19 @@ class WebcamView(context: Context) : FrameLayout(context) {
         val now = SystemClock.uptimeMillis()
         when (mode) {
             Mode.ONESHOT -> if (now >= oneshotEndAt) {
-                mode = preOneshotMode
-                if (mode == Mode.ACTIVITY && now >= activityEndAt) {
-                    endActivity(now)
-                } else {
-                    setAnim(preOneshotAnim)
+                val back = preOneshotMode
+                when {
+                    back == Mode.ACTIVITY && now >= activityEndAt -> endActivity(now)
+                    back == Mode.ACTIVITY || back == Mode.FACE -> {
+                        mode = back
+                        setAnim(preOneshotAnim, preOneshotElapsedMs)
+                    }
+                    else -> {
+                        // Never restore into ONESHOT itself (see playOneShot):
+                        // fall back to the idle face instead of freezing.
+                        mode = Mode.FACE
+                        setAnim(baseAnim)
+                    }
                 }
             }
             Mode.ACTIVITY -> if (now >= activityEndAt) endActivity(now)
@@ -295,7 +304,14 @@ class WebcamView(context: Context) : FrameLayout(context) {
         }
     }
 
-    private fun setAnim(name: String) {
+    private fun setAnim(name: String) = setAnim(name, 0L)
+
+    /**
+     * Switches the playing clip. [startOffsetMs] resumes a clip part-way
+     * through - the head-pat restore uses it, so the interrupted animation
+     * continues where the tap cut it off instead of restarting.
+     */
+    private fun setAnim(name: String, startOffsetMs: Long) {
         val frames = WebcamAnims.frames(context, name)
         if (frames == null) {
             Log.w("WebcamView", "Animation $name unavailable")
@@ -303,14 +319,28 @@ class WebcamView(context: Context) : FrameLayout(context) {
         }
         currentAnim = name
         currentFrames = frames
-        animStartedAt = SystemClock.uptimeMillis()
+        animStartedAt = SystemClock.uptimeMillis() - startOffsetMs
         shownFrame = -1
-        showFrame(animStartedAt)
+        showFrame(animStartedAt + startOffsetMs)
     }
 
+    /**
+     * Plays a one-shot clip over whatever is playing and returns to it when
+     * the clip's time is up. The state to return to is saved only on the
+     * way INTO a one-shot: a second one-shot starting while one is already
+     * playing (a second tap during the happy face, or a tap during the
+     * phone look) just swaps the clip and restarts the timer. Saving the
+     * pre-state unconditionally - as step 8 did - recorded ONESHOT itself
+     * as the restore target, and the restore then re-entered the one-shot
+     * branch every tick, restarting the clip forever: the frozen head-pat
+     * the user reported.
+     */
     private fun playOneShot(name: String, durationMs: Long) {
-        preOneshotAnim = currentAnim
-        preOneshotMode = mode
+        if (mode != Mode.ONESHOT) {
+            preOneshotAnim = currentAnim
+            preOneshotMode = mode
+            preOneshotElapsedMs = SystemClock.uptimeMillis() - animStartedAt
+        }
         mode = Mode.ONESHOT
         oneshotEndAt = SystemClock.uptimeMillis() + durationMs
         setAnim(name)

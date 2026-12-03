@@ -23,14 +23,14 @@ class JineProgram : WindowProgram() {
     override val pkg: String = "custom.jine"
     override val name: String = "JINE"
     override val title: String = "JINE"
-    override val widthDp: Int = 380
-    override val heightDp: Int = 560
+    override val widthDp: Int = 320
+    override val heightDp: Int = 420
     override val resident: Boolean = true
 
     override fun icon(context: Context): Drawable? = PoolIcons.load(context, "game:icon_desktop_jine2.png")
 
     override fun residentPositionDp(screenWidthDp: Int, screenHeightDp: Int): Pair<Int, Int> =
-        Pair(12, 96)
+        Pair(12, minOf(96, (screenHeightDp - heightDp - 56).coerceAtLeast(8)))
 
     override fun buildView(activity: MainActivity): View = JineView(activity)
 }

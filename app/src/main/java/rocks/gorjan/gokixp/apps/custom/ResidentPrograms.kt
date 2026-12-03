@@ -10,8 +10,8 @@ class TaskManagerProgram : WindowProgram() {
     override val pkg: String = "custom.taskmgr"
     override val name: String = "Task Manager"
     override val title: String = "Task Manager"
-    override val widthDp: Int = 400
-    override val heightDp: Int = 520
+    override val widthDp: Int = 320
+    override val heightDp: Int = 380
     override val resident: Boolean = true
 
     override fun icon(context: Context): Drawable? = PoolIcons.load(context, "game:icon_gear.png")

@@ -15,22 +15,34 @@ import android.view.View
 import rocks.gorjan.gokixp.winui.FontHelper
 import java.text.NumberFormat
 import java.util.Locale
-import java.util.Random
 
 /**
- * The fake Task Manager's insides, ported from the standalone app's
- * TaskManagerView (com.windose.faketaskmgr). The standalone drew its own
- * window frame because it had no window shell; here the launcher's window
- * provides the frame, so this view draws only the content: the four stat
- * rows and the explanation box for the tapped row.
+ * The fake Task Manager's insides. Step 8 ported the standalone app's
+ * TaskManagerView layout (label over big number, a history histogram in a
+ * panel on the right); the user rejected that layout in step 9 - it was
+ * the Rainmeter skin's arrangement, not the game's - so the drawing now
+ * follows the game's own status presentation instead:
  *
- * Labels, explanations and colours are the standalone's, unchanged. The
- * values themselves live in [AmeState] - the one shared copy the resident
- * programs communicate through - and this view is a window onto them: it
- * reads them for drawing and, while it is on screen, ticks the drift
- * (the standalone's rules, now in AmeState.tick()) once a second. The
- * constructor's start values only seed the shared state on the very
- * first run; after that the state is what it is, whoever asks.
+ *  - the ground is the pale body of the game's windows (windowbase_active
+ *    .png: body #FFF8FF, purple #4D23CF linework, pink #F0D1F1 accents);
+ *  - each stat is the game's own icon_status_* picture, its name in the
+ *    game's pale blue, its value in purple - the arrangement the game
+ *    itself uses for her parameters, on the stream screen's status panel
+ *    and in its Task Manager window alike;
+ *  - the value's bar is a single horizontal gauge in the game's graph
+ *    colours (lavender #DBBEED track, blue #6EB4E1 fill, the same red
+ *    #E75353 past 80) - the histogram is gone with the layout it came
+ *    from. There is no ready-made Task Manager window picture in the
+ *    game files to copy (only its taskbar icon); this is a composition
+ *    from the game's window and status pieces, not a traced image.
+ *
+ * What did not change: the content (followers as one big bare number,
+ * the three stats, the tapped row's explanation in the box at the
+ * bottom, in her own words from the game) and the behaviour - the values
+ * live in [AmeState], this view reads them for drawing and, while it is
+ * on screen, ticks the drift (the standalone's rules, now in
+ * AmeState.tick()) once a second. The constructor's start values only
+ * seed the shared state on the very first run.
  */
 class StatsView(
     context: Context,
@@ -47,12 +59,7 @@ class StatsView(
 
     private val icons = arrayOfNulls<Bitmap>(4)
     private val rowTops = FloatArray(4)
-    private var rowHeight = 0f
-
-    private val rnd = Random()
-    private val stressHist = mutableListOf<Int>()
-    private val affectionHist = mutableListOf<Int>()
-    private val darknessHist = mutableListOf<Int>()
+    private val rowHeights = FloatArray(4)
     private var selected = 0
 
     private val handler = Handler(Looper.getMainLooper())
@@ -61,9 +68,6 @@ class StatsView(
         override fun run() {
             if (!ticking) return
             AmeState.tick()
-            push(stressHist, AmeState.stress)
-            push(affectionHist, AmeState.love)
-            push(darknessHist, AmeState.yami)
             invalidate()
             handler.postDelayed(this, 1000)
         }
@@ -83,19 +87,12 @@ class StatsView(
         AmeState.init(context)
         AmeState.seedIfNeeded(followersStart, stressStart, affectionStart, darknessStart)
         for (i in ICON_FILES.indices) icons[i] = loadAsset(ICON_FILES[i])
-        seedHistory(stressHist, AmeState.stress)
-        seedHistory(affectionHist, AmeState.love)
-        seedHistory(darknessHist, AmeState.yami)
     }
 
     private fun loadAsset(name: String): Bitmap? = try {
         context.assets.open("$ASSET_DIR/$name").use { BitmapFactory.decodeStream(it) }
     } catch (e: Exception) {
         null
-    }
-
-    private fun seedHistory(hist: MutableList<Int>, value: Int) {
-        for (i in 0 until HISTORY_LEN) hist.add(clamp(value + rnd.nextInt(7) - 3))
     }
 
     override fun onAttachedToWindow() {
@@ -114,34 +111,42 @@ class StatsView(
         super.onDetachedFromWindow()
     }
 
-    private fun push(hist: MutableList<Int>, v: Int) {
-        hist.add(v)
-        while (hist.size > HISTORY_LEN) hist.removeAt(0)
-    }
-
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
         if (w == 0f || h == 0f) return
-        val u = w / 400f // the reference window is 400 units wide
+        val u = w / 320f // the reference window is 320 units wide (step 9)
 
         // Body first: the window frame is the launcher's, the inside is the game's pale body.
         fill.color = BODY
         canvas.drawRect(0f, 0f, w, h, fill)
 
-        // Stat rows fill the space above the explanation box at the bottom.
-        val tooltipH = 100f * u
-        val contentTop = 10f * u
-        val contentBottom = h - tooltipH - 16f * u
-        rowHeight = (contentBottom - contentTop) / 4f
-        for (i in 0 until 4) {
-            rowTops[i] = contentTop + i * rowHeight
-            drawRow(canvas, i, u, w)
+        // The followers block at the top, set off by the purple rule the
+        // game's windows draw under their title area; the three stat rows
+        // under it; the explanation box anchored to the bottom, so a
+        // taller window only widens the gap in between.
+        val left = 14f * u
+        val right = w - 14f * u
+        var y = 10f * u
+        rowTops[0] = y
+        rowHeights[0] = 72f * u
+        drawFollowers(canvas, y, u, left, right)
+        y += 72f * u
+        stroke.color = PURPLE
+        stroke.strokeWidth = 1.5f * u
+        canvas.drawLine(left, y + 3f * u, right, y + 3f * u, stroke)
+        y += 6f * u
+        for (i in 1 until 4) {
+            rowTops[i] = y
+            rowHeights[i] = 54f * u
+            drawStat(canvas, i, y, u, left, right)
+            y += 54f * u
         }
 
         // Explanation box: her own words for the tapped stat, in the style of
         // the game's hover tooltips.
+        val tooltipH = 76f * u
         val tipTop = h - tooltipH - 8f * u
         fill.color = FACE
         canvas.drawRect(15f * u, tipTop, w - 15f * u, h - 15f * u, fill)
@@ -161,64 +166,71 @@ class StatsView(
         }
     }
 
-    private fun drawRow(canvas: Canvas, i: Int, u: Float, w: Float) {
-        val top = rowTops[i]
-        val centerY = top + rowHeight / 2f
-        // The game's own chibi-Ame status icon for this stat.
-        icons[i]?.let {
-            canvas.drawBitmap(it, null, RectF(18f * u, centerY - 20f * u, 66f * u, centerY + 20f * u), bmpPaint)
+    /** The followers block: her follower icon, the blue label, one big bare number. */
+    private fun drawFollowers(canvas: Canvas, top: Float, u: Float, left: Float, right: Float) {
+        if (selected == 0) {
+            fill.color = FACE
+            canvas.drawRect(6f * u, top, right + 8f * u, top + 72f * u, fill)
         }
-        // Label in light blue.
+        icons[0]?.let {
+            canvas.drawBitmap(it, null, RectF(left, top + 14f * u, left + 44f * u, top + 58f * u), bmpPaint)
+        }
+        text.textAlign = Paint.Align.LEFT
         text.color = LABEL_BLUE
         text.textSize = 13f * u
-        text.textAlign = Paint.Align.LEFT
-        canvas.drawText(LABELS[i], 79f * u, top + 24f * u, text)
+        canvas.drawText(LABELS[0], left + 56f * u, top + 24f * u, text)
+        text.color = NUMBER_PURPLE
+        text.textSize = 29f * u
+        canvas.drawText(
+            NumberFormat.getNumberInstance(Locale.US).format(AmeState.followers),
+            left + 56f * u, top + 60f * u, text
+        )
+    }
 
-        if (i == 0) {
-            // Followers: one big bare number, no "/100", no graph.
-            text.color = NUMBER_PURPLE
-            text.textSize = 29f * u
-            canvas.drawText(
-                NumberFormat.getNumberInstance(Locale.US).format(AmeState.followers),
-                79f * u, top + 62f * u, text
-            )
-            return
-        }
+    /**
+     * One stat row in the game's idiom: icon and blue label on the left,
+     * the value at the right in purple (red past 80, as the game's graph
+     * turns), and under them a single horizontal gauge - lavender track,
+     * blue fill - in place of the standalone's history histogram.
+     */
+    private fun drawStat(canvas: Canvas, i: Int, top: Float, u: Float, left: Float, right: Float) {
         val value = when (i) {
             1 -> AmeState.stress
             2 -> AmeState.love
             else -> AmeState.yami
         }
-        val hist = when (i) {
-            1 -> stressHist
-            2 -> affectionHist
-            else -> darknessHist
+        // The tapped row is lit, so the explanation below has a visible owner.
+        if (selected == i) {
+            fill.color = FACE
+            canvas.drawRect(6f * u, top, right + 8f * u, top + 54f * u, fill)
         }
-        // Big number, right-aligned like the reference, red when critical.
-        text.color = if (value > 80) RED else NUMBER_PURPLE
-        text.textSize = 22f * u
-        text.textAlign = Paint.Align.RIGHT
-        canvas.drawText(value.toString(), 150f * u, top + 60f * u, text)
-        text.color = GREY
-        text.textSize = 12f * u
+        icons[i]?.let {
+            canvas.drawBitmap(it, null, RectF(left, top + 3f * u, left + 34f * u, top + 37f * u), bmpPaint)
+        }
         text.textAlign = Paint.Align.LEFT
-        canvas.drawText("/100", 157f * u, top + 60f * u, text)
-        // Histogram panel on the right.
-        val panel = RectF(250f * u, centerY - 27.5f * u, 380f * u, centerY + 27.5f * u)
+        text.color = LABEL_BLUE
+        text.textSize = 13f * u
+        canvas.drawText(LABELS[i], left + 44f * u, top + 22f * u, text)
+        // The value, right-aligned like the game's counters.
+        text.color = if (value > 80) RED else NUMBER_PURPLE
+        text.textSize = 20f * u
+        text.textAlign = Paint.Align.RIGHT
+        canvas.drawText(value.toString(), right - 40f * u, top + 24f * u, text)
+        text.color = GREY
+        text.textSize = 11f * u
+        text.textAlign = Paint.Align.LEFT
+        canvas.drawText("/100", right - 36f * u, top + 24f * u, text)
+        // The gauge.
+        val barTop = top + 30f * u
+        val barBottom = barTop + 10f * u
+        val barLeft = left + 44f * u
         fill.color = HIST_BG
-        canvas.drawRect(panel, fill)
+        canvas.drawRect(barLeft, barTop, right, barBottom, fill)
+        fill.color = if (value > 80) RED else HIST_LINE
+        canvas.drawRect(barLeft, barTop, barLeft + (right - barLeft) * (value / 100f), barBottom, fill)
         stroke.color = PURPLE
         stroke.strokeWidth = 1.5f * u
-        canvas.drawRect(panel, stroke)
-        fill.color = HIST_LINE
-        val barW = panel.width() / HISTORY_LEN
-        for (s in hist.indices) {
-            val bh = panel.height() * (hist[s] / 100f)
-            canvas.drawRect(
-                panel.left + s * barW, panel.bottom - bh,
-                panel.left + (s + 1) * barW - 1f, panel.bottom, fill
-            )
-        }
+        canvas.drawRect(barLeft, barTop, right, barBottom, stroke)
     }
 
     private fun wrap(src: String, maxWidth: Float, p: Paint): List<String> {
@@ -241,7 +253,7 @@ class StatsView(
         if (event.action == MotionEvent.ACTION_UP) {
             val y = event.y
             for (i in 0 until 4) {
-                if (y >= rowTops[i] && y < rowTops[i] + rowHeight) {
+                if (y >= rowTops[i] && y < rowTops[i] + rowHeights[i]) {
                     selected = i
                     invalidate()
                     return true
@@ -253,10 +265,11 @@ class StatsView(
 
     companion object {
         private const val ASSET_DIR = "custom_program_stats"
-        private const val HISTORY_LEN = 30
 
-        // Colours sampled from the game's windowbase_active.png and the
-        // Rainmeter Task Manager skin's .ini meters - the standalone's values.
+        // Colours sampled from the game's own graphics: the purple linework,
+        // body and face from windowbase_active.png, the pale blue of the
+        // game's labels, and the graph panel's lavender and blue from the
+        // stream screen - now the gauge's track and fill.
         private val PURPLE = Color.rgb(0x4D, 0x23, 0xCF)
         private val NUMBER_PURPLE = Color.rgb(0x4D, 0x21, 0xCB)
         private val BODY = Color.rgb(0xFF, 0xF8, 0xFF)
@@ -290,7 +303,5 @@ class StatsView(
             "icon_status_follower.png", "icon_status_stress.png",
             "icon_status_love.png", "icon_status_yami.png"
         )
-
-        private fun clamp(v: Int): Int = maxOf(0, minOf(100, v))
     }
 }

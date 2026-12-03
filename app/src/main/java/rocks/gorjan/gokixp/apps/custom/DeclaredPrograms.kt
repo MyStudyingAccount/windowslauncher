@@ -57,8 +57,8 @@ class StatsProgram(
     private val affection: Int,
     private val darkness: Int
 ) : DeclaredWindowProgram() {
-    override val widthDp: Int = 400
-    override val heightDp: Int = 520
+    override val widthDp: Int = 320
+    override val heightDp: Int = 380
 
     override fun buildView(activity: MainActivity): View =
         StatsView(activity, followers, stress, affection, darkness)
@@ -111,16 +111,6 @@ object DeclaredPrograms {
     private const val DEFAULT_STRESS = 42
     private const val DEFAULT_AFFECTION = 55
     private const val DEFAULT_DARKNESS = 18
-
-    /**
-     * Used only when the setting is absent entirely: one dialogue program
-     * with placeholder lines, so the feature has a face on first run. Real
-     * lines are the user's to write; these are deliberately neutral.
-     */
-    const val DEFAULT_JSON =
-        """[{"id":"jine_dialogue","name":"超天酱","icon":"game:icon_cho.png","type":"dialogue",""" +
-        """"params":{"name":"超天酱","portrait":"game:icon_cho.png","visible":true,""" +
-        """"lines":["这里是示例台词的第一句。","点一下对话框，就会换到下一句。","正式的台词以后写在设置文件的声明里，这里先放占位的句子。"]}}]"""
 
     private class Fail(reason: String) : Exception(reason)
 
