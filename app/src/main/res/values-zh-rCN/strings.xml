@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Windows Launcher</string>
+    <string name="action_settings">设置</string>
+    <string name="taskbar_widget_description">Windows XP 风格的任务栏小部件，带时钟和系统托盘</string>
+    <string name="accessibility_service_description">允许应用在使用关机按钮锁屏的同时保留生物识别解锁</string>
+    <string name="screensaver_dismiss_description">点按即可退出屏幕保护</string>
+    <string name="attribution_weather">天气位置访问</string>
+    <string name="attribution_system">系统界面与音频服务</string>
+    <string name="first_fragment_label">第一个片段</string>
+    <string name="second_fragment_label">第二个片段</string>
+    <string name="next">下一步</string>
+    <string name="previous">上一步</string>
+    <string name="lorem_ipsum">Lorem ipsum dolor sit amet, consectetur adipiscing elit.</string>
+    <string name="win31_menu_file">文件(<u>F</u>)</string>
+    <string name="win31_menu_options">选项(<u>O</u>)</string>
+    <string name="win31_menu_window">窗口(<u>W</u>)</string>
+    <string name="win31_menu_help">帮助(<u>H</u>)</string>
+</resources>
