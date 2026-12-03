@@ -22,6 +22,9 @@ abstract class WindowProgram : Program {
     open val title: String get() = name     // 窗口标题，默认就是程序名
     open val widthDp: Int = 440             // 初始窗口宽（dp）
     open val heightDp: Int = 340            // 初始窗口高（dp）
+    open val resident: Boolean = false      // 常驻标记：true 的程序启动时由启动器自己打开
+    open fun residentPositionDp(screenWidthDp: Int, screenHeightDp: Int): Pair<Int, Int>? = null
+                                            // 常驻程序的首次窗口位置（左上角，dp）；只在没有存过窗口状态时用
     abstract fun buildView(activity: MainActivity): View   // 交出窗口内容
     open fun onWindowClosed() {}            // 窗口关掉时的收尾，可不写
     // launch 已实现：走 MainActivity.openProgramWindow，走现成的窗口外壳
@@ -86,7 +89,7 @@ object ProgramRegistry {
 
 窗口固定 440×360dp。
 
-**stats**（假任务管理器面板：粉丝大字 + 压力/好感/阴暗三行带走势图 + 点行看评语；数值只在窗口开着时每秒缓慢漂移，规则和评语原文搬自独立版，见 StatsView.kt）
+**stats**（假任务管理器面板：粉丝大字 + 压力/好感/阴暗三行带走势图 + 点行看评语；数值只在窗口开着时每秒缓慢漂移，规则和评语原文搬自独立版，见 StatsView.kt。第 8 步起数值只有一份：存在共用状态 AmeState 里（见第六节），面板只是看它的窗口；下面这四个参数改成只在第一次运行时给共用状态播种，之后以共用状态为准，声明里写什么都不再覆盖）
 
 | 字段 | 必填 | 规则 |
 |---|---|---|
@@ -142,3 +145,43 @@ object ProgramRegistry {
 2. 在 initializeSystemApps 里（或紧挨着的地方）把它们 register 进 ProgramRegistry，动作表照旧登记——动作表本来就是它们的，不用动。
 3. getSystemAppsList() 改成从登记表生成（或者直接让 findInternalApp 先查登记表），原来那张手写清单就可以删掉。
 4. isSystemApp、prune、图标、任务栏这些路子认的是前缀和动作表，不认清单来源，所以迁移过程中行为不变。一个一个迁，迁一个验一个；没迁的继续走老清单，两边可以共存（findInternalApp 先查 system 清单再查登记表生成的 custom 清单，迁移时把查登记表放在查老清单前面，或者让 getSystemAppsList 本身从登记表出）。
+
+## 六、共用状态 AmeState（第 8 步起，接口的一部分）
+
+几个程序要互相沟通时，不要互相直接调用，共用一份状态：`apps/custom/AmeState.kt` 里的 object AmeState。它就是原版游戏里 StatusManager 的位置：粉丝数、压力、好感、阴暗、在不在直播，只此一份，任何程序读到的都是同一组数。
+
+```kotlin
+object AmeState {
+    var followers: Long; var stress: Int; var love: Int; var yami: Int; var streaming: Boolean  // 只读，改走下面的口子
+    fun init(context: Context)                 // 从设置仓库读入，反复调没事
+    fun setFollowers(v: Long); fun setStress(v: Int); fun setLove(v: Int); fun setYami(v: Int)  // 0..100 收边（粉丝只收下限），写回仓库并通知
+    fun setStreaming(on: Boolean)
+    fun tick()                                 // 一秒漂移（假任务管理器的老规则），任务管理器开着时由它每秒调
+    fun pokePhone()                            // 喊一声"她正在看手机"（WHAT_PHONE），不是数值，是一下子
+    fun seedIfNeeded(followers, stress, love, yami)  // 只在第一次运行时（ame_seeded 没置位时）播种
+    fun addListener(l: (String) -> Unit); fun removeListener(l: (String) -> Unit)
+    fun notifyChanged(what: String)            // WHAT_STATS / WHAT_STREAMING / WHAT_PHONE 三种
+}
+```
+
+规矩就三条：
+
+- 存的地方是同一个设置仓库，新键前缀 `ame_`（ame_followers、ame_stress、ame_love、ame_yami、ame_streaming、ame_seeded），跟随导入导出，关掉重开还在。
+- 通知是最简的那种：谁改了状态就喊一声（带一个 what 标签说明改的是哪类），登记过的监听者自己决定要不要反应。没有事件对象、没有队列、没有优先级。
+- 以后新程序要用她的数值，一律读 AmeState，不要自己再存一份；要影响别的程序，就改 AmeState 并让通知自己走。
+
+## 七、常驻程序（第 8 步的三个代码程序）
+
+登记在 `apps/custom/ResidentPrograms.kt`，由 MainActivity.initializeResidentPrograms() 在声明程序之后登记（顺序就是打开顺序）：
+
+| pkg | 程序 | 内容 |
+|---|---|---|
+| custom.jine | JINE | 聊天窗口，引擎在 JineEngine.kt，界面在 JineView.kt |
+| custom.taskmgr | Task Manager | StatsView 绑共用状态 |
+| custom.webcam | Webcam | 摄像头窗口，规则和素材见下 |
+
+三者都带 resident 标记，启动时自动打开；首次位置由 residentPositionDp 给（webcam 右上、JINE 靠左、任务管理器居中偏下），之后按用户拖过的位置恢复。
+
+**webcam 的素材**：`assets/webcam_ame/`——index.json 是每个动画的关键帧表（开始秒数 + 帧图文件名），每个动画一个同名文件夹放帧图，帧图和时间都从游戏的动画 bundle 里逐帧提出来的；bg_stream.png 和银/金盾背景图也在这个文件夹根下。播哪个动画的规则在 WebcamView 里，照原版 WebCamManager 移植（分档、压力换表情、摸头、活动动画的同档级联）。
+
+**JINE 的数据**：`assets/jine/linemaster_cn.json`——flow 是游戏 LineMaster 数据表按原顺序的简体中文正文（说话人 ame/pi，带图消息标了 image 编号，但图本体没找到落点，界面只显示文字）；replies 是她对玩家表情包的罐头回复池（Jine_Reply_*）。表情图在 `assets/jine/stamps/`，文件名就是回复池的键（ok、saikouka、pien、doudemoii、gomen、sibou、love、sorena）。进度和聊天记录存 ame_jine_next、ame_jine_history 两个键。推进方式是桌面替代做法（原版靠剧情节点）：按表顺序小段定时推进，选项处停住等点，详见 CHANGES.md 第 8 步。
