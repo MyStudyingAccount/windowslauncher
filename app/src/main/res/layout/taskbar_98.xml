@@ -47,7 +47,10 @@
         </LinearLayout>
 
 
-        <!-- Empty taskbar space (clickable area between start button and system tray) -->
+        <!-- Empty taskbar space (clickable area between start button and system tray).
+             Its first child is the quick-launch row (mod step 9), filled from the
+             quick_launch_apps setting and hidden while the list is empty; the
+             window buttons are appended after it at runtime. -->
         <LinearLayout
             android:id="@+id/taskbar_empty_space"
             android:layout_width="match_parent"
@@ -57,7 +60,16 @@
             android:background="@android:color/transparent"
             android:orientation="horizontal"
             android:gravity="start|center_vertical"
-            android:paddingLeft="4dp" />
+            android:paddingLeft="4dp">
+
+            <LinearLayout
+                android:id="@+id/taskbar_quick_launch"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <!-- Tray collapse button - 98 had none, so it is a plain 98 push button -->
         <ImageView
