@@ -184,6 +184,18 @@ class MyComputerApp(
             }
         }
 
+        // The file area's ground: the layout paints it plain white, a colour
+        // too common elsewhere for the shell-wide interior walker to claim
+        // on sight, so it is claimed here by name - the white sheet the icons
+        // sit on is the grid's parent. Under Classic only, like every other
+        // part of the interior style; InteriorStyle itself is a no-op when
+        // no interior is set.
+        if (theme is AppTheme.WindowsClassic) {
+            (folderIconsGrid?.parent as? View)?.let { sheet ->
+                rocks.gorjan.gokixp.winui.InteriorStyle.applyTo(sheet)
+            }
+        }
+
         if (isWin31) setupWin31FileManager(contentView)
 
         // Load initial view (My Computer root with drives; File Manager opens on C:)
