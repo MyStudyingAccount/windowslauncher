@@ -93,6 +93,12 @@ import rocks.gorjan.gokixp.agent.AgentAiSettings
 import rocks.gorjan.gokixp.agent.AgentView
 import rocks.gorjan.gokixp.agent.AiProvider
 import rocks.gorjan.gokixp.agent.TTSService
+import rocks.gorjan.gokixp.apps.custom.DeclaredPrograms
+import rocks.gorjan.gokixp.apps.custom.DesktopDialogueView
+import rocks.gorjan.gokixp.apps.custom.DialogueProgram
+import rocks.gorjan.gokixp.apps.custom.PoolIcons
+import rocks.gorjan.gokixp.apps.custom.ProgramRegistry
+import rocks.gorjan.gokixp.apps.custom.WindowProgram
 import rocks.gorjan.gokixp.apps.destroyer.DesktopDestroyerApp
 import rocks.gorjan.gokixp.apps.iexplore.InternetExplorerApp
 import rocks.gorjan.gokixp.apps.lights.ChristmasLightsManager
@@ -866,6 +872,10 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         // System app package name prefix
         private const val SYSTEM_APP_PREFIX = "system."
 
+        // Declared custom programs (the custom_programs setting) live under this
+        // prefix, parallel to the system one.
+        private const val CUSTOM_APP_PREFIX = "custom."
+
         // Icons the user imported from their device live here, under filesDir.
         // Icon mappings store them as "imported_icons/<file>.png" so they're told apart from asset icons.
         private const val IMPORTED_ICONS_DIR = "imported_icons"
@@ -916,9 +926,14 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
 
         fun getInstance(): MainActivity? = instance
 
-        // Check if a package name is a system app
+        // True for every program the launcher itself provides - the built-in
+        // system.* ones and the declared custom.* ones alike. Neither kind is a
+        // real installed package, and every caller of this check (launch
+        // dispatch, icon loading, pruning icons for uninstalled apps) needs
+        // both treated the same way.
         fun isSystemApp(packageName: String): Boolean {
-            return packageName.startsWith(SYSTEM_APP_PREFIX)
+            return packageName.startsWith(SYSTEM_APP_PREFIX) ||
+                packageName.startsWith(CUSTOM_APP_PREFIX)
         }
         
         // Get user name from SharedPreferences (accessible to other parts of the app)
@@ -1316,9 +1331,15 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         // Initialize system apps
         initializeSystemApps()
 
+        // Initialize declared custom programs (custom_programs setting)
+        initializeCustomPrograms()
+
         // Set up desktop container (separate container for icons with margin)
         desktopContainer = findViewById(R.id.desktop_icons_container)
         setupDesktopPages()
+
+        // Dialogue programs live on the desktop layer itself
+        attachDesktopDialogues()
 
         // Set up cursor effect
         setupCursorEffect()
@@ -1960,6 +1981,107 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         Log.d("MainActivity", "System apps initialized: ${systemAppActions.size} apps")
     }
 
+    /**
+     * Declared custom programs, the parallel registration next to
+     * [initializeSystemApps]: read the custom_programs setting (a built-in
+     * example declaration stands in when the setting is absent entirely),
+     * validate it entry by entry - [DeclaredPrograms.parse] skips the bad
+     * ones - and register each survivor in the program registry and in the
+     * same action table the system apps use, under its custom. name. From
+     * there on, desktop icons, the Start menu, pins and quick launch treat
+     * them exactly like system apps; isSystemApp covers the custom. prefix
+     * for the same reason.
+     */
+    private fun initializeCustomPrograms() {
+        ProgramRegistry.clearDeclared()
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val raw = prefs.getString(DeclaredPrograms.KEY, null) ?: DeclaredPrograms.DEFAULT_JSON
+        val programs = DeclaredPrograms.parse(raw, systemAppActions.keys)
+        for (program in programs) {
+            ProgramRegistry.register(program)
+            systemAppActions[program.pkg] = { program.launch(this) }
+        }
+        Log.d("MainActivity", "Custom programs initialized: ${programs.size} programs")
+    }
+
+    /** The declared custom programs as a listable app list, parallel to [getSystemAppsList]. */
+    private fun getCustomProgramsList(): List<AppInfo> {
+        return ProgramRegistry.all().mapNotNull { program ->
+            val drawable = program.icon(this)
+                ?: AppCompatResources.getDrawable(this, R.drawable.programs_98)
+                ?: return@mapNotNull null
+            AppInfo(
+                name = program.name,
+                packageName = program.pkg,
+                icon = createSquareDrawable(drawable)
+            )
+        }
+    }
+
+    /** A built-in (system.*) or declared (custom.*) program by package name. */
+    private fun findInternalApp(packageName: String): AppInfo? =
+        getSystemAppsList().find { it.packageName == packageName }
+            ?: getCustomProgramsList().find { it.packageName == packageName }
+
+    /**
+     * Opens a [WindowProgram] in a standard launcher window: the shell is
+     * the same one every built-in program gets, the program supplies the
+     * content view and its preferred size.
+     */
+    fun openProgramWindow(program: WindowProgram) {
+        if (floatingWindowManager.findAndFocusWindow(program.pkg)) return
+        val windowsDialog = createThemedWindowsDialog()
+        windowsDialog.windowIdentifier = program.pkg
+        windowsDialog.setTitle(program.title)
+        windowsDialog.setContentView(program.buildView(this))
+        windowsDialog.setWindowSize(program.widthDp, program.heightDp)
+        windowsDialog.setOnCloseListener { program.onWindowClosed() }
+        windowsDialog.setContextMenuView(contextMenu)
+        floatingWindowManager.showWindow(windowsDialog)
+    }
+
+    // Desktop dialogue boxes, one per visible dialogue program, keyed by package name.
+    private val desktopDialogueViews = mutableMapOf<String, DesktopDialogueView>()
+
+    /**
+     * Puts every visible dialogue program's box on the desktop. The boxes are
+     * children of the desktop icons container, so windows (a later sibling
+     * container) open over them; they exist on the desktop layer only.
+     */
+    private fun attachDesktopDialogues() {
+        var stackIndex = 0
+        for (program in ProgramRegistry.all()) {
+            if (program is DialogueProgram && program.visible) {
+                showDesktopDialogue(program, stackIndex)
+                stackIndex++
+            }
+        }
+    }
+
+    /** Shows [program]'s dialogue box on the desktop, creating it on first use. */
+    fun showDesktopDialogue(program: DialogueProgram, stackIndex: Int = desktopDialogueViews.size) {
+        desktopDialogueViews[program.pkg]?.let {
+            it.visibility = View.VISIBLE
+            return
+        }
+        val view = DesktopDialogueView(this)
+        view.setContent(PoolIcons.load(this, program.portraitSpec), program.speaker, program.lines)
+        val density = resources.displayMetrics.density
+        // Above the desktop icons (which load after this runs), below menus and windows.
+        view.elevation = 5 * density
+        val params = RelativeLayout.LayoutParams(
+            (320 * density).toInt(),
+            RelativeLayout.LayoutParams.WRAP_CONTENT
+        )
+        params.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
+        params.addRule(RelativeLayout.ALIGN_PARENT_END)
+        params.marginEnd = (16 * density).toInt()
+        // Clear the taskbar; stacked boxes (more than one dialogue program) pile upwards.
+        params.bottomMargin = ((118 + stackIndex * 168) * density).toInt()
+        desktopContainer.addView(view, params)
+        desktopDialogueViews[program.pkg] = view
+    }
+
     private fun getSystemAppsList(): List<AppInfo> {
         val systemApps = mutableListOf<AppInfo>()
 
@@ -2108,9 +2230,8 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
     }
 
     fun launchSystemApp(packageName: String) {
-        // Find the AppInfo for this system app
-        val systemApps = getSystemAppsList()
-        val appInfo = systemApps.find { it.packageName == packageName }
+        // Find the AppInfo for this internal app (built-in or declared custom)
+        val appInfo = findInternalApp(packageName)
 
         // Check if this app is already open and bring it to front if so
         if (floatingWindowManager.findAndFocusWindow(packageName)) {
@@ -2131,8 +2252,7 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
      * Get the icon drawable for a system app by package name
      */
     fun getSystemAppIconDrawable(packageName: String): android.graphics.drawable.Drawable? {
-        val systemApps = getSystemAppsList()
-        return systemApps.find { it.packageName == packageName }?.icon
+        return findInternalApp(packageName)?.icon
     }
 
     private fun openClockApp() {
@@ -2703,6 +2823,12 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             return AppCompatResources.getDrawable(this, themeManager.getFolderIconRes(themeManager.getSelectedTheme()))
         }
 
+        // Handle declared custom programs: their icon is the pool picture their
+        // declaration named (the registry has it; getAppIcon squares it off)
+        if (packageName.startsWith(CUSTOM_APP_PREFIX)) {
+            ProgramRegistry.find(packageName)?.let { return it.icon(this) }
+        }
+
         // Handle system apps
         if (isSystemApp(packageName)) {
             return when (packageName) {
@@ -2785,11 +2911,10 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             // Add pinned apps (already sorted alphabetically when saved)
             pinnedApps.forEach { packageName ->
                 try {
-                    // Check if it's a system app
-                    if (packageName.startsWith("system.")) {
-                        // Get system app info
-                        val systemApps = getSystemAppsList()
-                        val systemApp = systemApps.find { it.packageName == packageName }
+                    // Check if it's an internal app (built-in or declared custom)
+                    if (isSystemApp(packageName)) {
+                        // Get the internal app info
+                        val systemApp = findInternalApp(packageName)
                         if (systemApp != null) {
                             items.add(CommandListItem.RecentApp(systemApp))
                             Log.d("MainActivity", "Added pinned system app: ${systemApp.name}")
@@ -3967,6 +4092,11 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             appInfoMap[systemApp.packageName] = systemApp
         }
 
+        // Declared custom programs ride along with the system apps
+        getCustomProgramsList().forEach { customApp ->
+            appInfoMap[customApp.packageName] = customApp
+        }
+
         // Get all apps with launcher intents
         // Load icons immediately (cached for performance) - provides smooth scrolling
         try {
@@ -4190,8 +4320,8 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
     /** The app behind a quick-launch package name, resolved the way the pinned list resolves them. */
     private fun resolveLaunchAppInfo(packageName: String): AppInfo? {
         return try {
-            if (packageName.startsWith("system.")) {
-                getSystemAppsList().find { it.packageName == packageName }
+            if (isSystemApp(packageName)) {
+                findInternalApp(packageName)
             } else {
                 val info = packageManager.getApplicationInfo(packageName, 0)
                 AppInfo(
