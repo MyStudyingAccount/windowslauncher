@@ -249,11 +249,40 @@ data class WinPalette(
         )
 
         fun of(theme: AppTheme): WinPalette = when (theme) {
-            AppTheme.WindowsClassic -> CLASSIC
+            AppTheme.WindowsClassic -> CLASSIC.styled()
             AppTheme.Windows31 -> WIN31
             AppTheme.WindowsXP -> XP
             AppTheme.WindowsVista -> VISTA
             AppTheme.Windows7 -> WIN7
+        }
+
+        /**
+         * The Classic palette with the style interface laid over it.
+         *
+         * Only the face is a style key of its own. Every other Classic field that
+         * ships equal to the face - the button faces, the header and toolbar fills,
+         * the task-pane wash, the inner light edge - is the same surface wearing a
+         * different name, so it follows the face when the face is replaced. Fields
+         * that merely share the grey by coincidence are not in the list: the window
+         * white and the selection navy are not the face, and they stay.
+         */
+        private fun WinPalette.styled(): WinPalette {
+            val newFace = StylePrefs.current.face ?: return this
+            fun swap(color: Int) = if (color == face) newFace else color
+            return copy(
+                face = newFace,
+                light = swap(light),
+                buttonTop = swap(buttonTop),
+                buttonBottom = swap(buttonBottom),
+                buttonPressedTop = swap(buttonPressedTop),
+                buttonPressedBottom = swap(buttonPressedBottom),
+                headerTop = swap(headerTop),
+                headerBottom = swap(headerBottom),
+                toolbarTop = swap(toolbarTop),
+                toolbarBottom = swap(toolbarBottom),
+                paneTop = swap(paneTop),
+                paneBottom = swap(paneBottom)
+            )
         }
     }
 }

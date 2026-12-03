@@ -116,9 +116,12 @@ class WinWindow(
     private fun captionBackground() = when {
         ui.isWin31 -> androidx.core.content.ContextCompat.getDrawable(context, rocks.gorjan.gokixp.R.drawable.win31_caption_active)
             ?: GradientPanelDrawable(0xFF000080.toInt(), 0xFF000080.toInt(), Color.TRANSPARENT, ui.density, 0f)
-        ui.isClassic -> GradientPanelDrawable(
-            0xFF000080.toInt(), 0xFF1084D0.toInt(), Color.TRANSPARENT, ui.density, 0f
-        )
+        // The style interface's title colours when they are set, the stock navy
+        // gradient when they are not - the same choice WindowsDialog makes.
+        ui.isClassic -> StyleDrawables.titleBarGradient(StylePrefs.current, active = true)
+            ?: GradientPanelDrawable(
+                0xFF000080.toInt(), 0xFF1084D0.toInt(), Color.TRANSPARENT, ui.density, 0f
+            )
         ui.isXp -> GradientPanelDrawable(
             0xFF0F63D6.toInt(), 0xFF2F87EA.toInt(), Color.TRANSPARENT, ui.density, 0f
         )
