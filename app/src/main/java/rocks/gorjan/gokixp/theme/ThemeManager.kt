@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.core.content.edit
 import rocks.gorjan.gokixp.MainActivity
 import rocks.gorjan.gokixp.R
+import rocks.gorjan.gokixp.winui.StylePrefs
 
 /**
  * Sealed class representing available themes.
@@ -126,6 +127,22 @@ const val WP8_CUSTOM_ICONS_KEY = "custom_icons_wp8"
  */
 class ThemeManager(private val context: Context) {
     private val prefs = context.getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
+
+    init {
+        // A theme manager is built before anything is drawn, in every activity that
+        // draws, so this is the one place that can promise the style interface's
+        // values are read before a window goes looking for them.
+        StylePrefs.refresh(context)
+    }
+
+    /**
+     * The Classic dialog face actually in force: the style interface's face when one
+     * is set, the stock gray when it is not. The Plus! re-tinting keys off this
+     * rather than the constant, so a surface the style has repainted is recognised
+     * as a face surface - and is repainted back to the style's face, not the stock
+     * gray, when a Plus! theme is taken off again.
+     */
+    fun currentClassicFace(): Int = StylePrefs.current.face ?: CLASSIC_GRAY
 
 
     /**
