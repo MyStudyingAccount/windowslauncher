@@ -164,9 +164,9 @@ class JineView(context: Context) : LinearLayout(context) {
         messages.removeAllViews()
         for (entry in JineEngine.history) {
             when (entry.who) {
-                "ame" -> messages.addView(ameRow(entry, dp))
-                "pi" -> messages.addView(piRow(entry, dp))
-                "stamp" -> messages.addView(stampRowView(entry, dp))
+                "ame" -> messages.addView(ameRow(entry, ::dp))
+                "pi" -> messages.addView(piRow(entry, ::dp))
+                "stamp" -> messages.addView(stampRowView(entry, ::dp))
             }
         }
         optionsBox.removeAllViews()
