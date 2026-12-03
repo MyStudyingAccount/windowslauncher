@@ -3,6 +3,7 @@ package rocks.gorjan.gokixp.winui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.graphics.Shader
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
@@ -10,6 +11,8 @@ import android.graphics.drawable.Drawable
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.content.ContextCompat
+import rocks.gorjan.gokixp.R
 import rocks.gorjan.gokixp.theme.ThemeManager
 import java.io.File
 
@@ -43,11 +46,22 @@ import java.io.File
  *    background, any Plus! menu colour (a surface a Plus! theme painted is
  *    still an interior surface), or the style face (a surface the face pass
  *    in FloatingWindowManager painted just before this one runs). Bevelled,
- *    gradient and bitmap backgrounds are left alone - they are pictures and
- *    borders, not flat interior ground - and so is white: too many
- *    functional surfaces are white, so the few white grounds that *are*
+ *    gradient and bitmap backgrounds are left alone by this pass - they are
+ *    pictures and borders, not flat interior ground - and so is white: too
+ *    many functional surfaces are white, so the few white grounds that *are*
  *    interiors are claimed by name through [applyTo] from the programs
  *    themselves (the Explorer's file area, the Notepad's page).
+ *  - [applyToSlicesInTree] (step 9) covers the interior surfaces that are
+ *    whole pre-drawn pictures - the Explorer's toolbar/address strip,
+ *    status strip and left information panel, the Notepad's status strip -
+ *    which the flat pass cannot touch. Each known slice picture is
+ *    recoloured pixel by pixel: a pixel's brightness relative to the
+ *    Classic grey it was drawn on becomes the same brightness of the
+ *    interior colour, so the drawn buttons, grooves and lettering keep
+ *    their light and shade and only the hue moves. Saturated pixels (the
+ *    information panel's artwork and links) are not grey ground and are
+ *    left as drawn. Slices follow the interior *colour* only, never the
+ *    texture - the same rule the winui palette path follows.
  *  - [applyTo] puts the interior background on one view the caller names.
  *
  * The winui-toolkit programs, which draw from [WinPalette] rather than from
@@ -132,6 +146,145 @@ object InteriorStyle {
             color == CLASSIC_WINDOW_BACKGROUND ||
             color == StylePrefs.current.face ||
             color in plusColors
+
+    // ---- picture slices (step 9) ----
+
+    /**
+     * The pre-drawn pictures that are interior surfaces: the Explorer's
+     * toolbar/address strip (top), status strip (bottom) and information
+     * panel, and the window status strip the Notepad (and only it, among
+     * the Classic layouts) uses. Identified by their drawables' constant
+     * states, so no layout needs ids or tags for this.
+     */
+    private val SLICE_RES_IDS = intArrayOf(
+        R.drawable.explorer_98_top_left,
+        R.drawable.explorer_98_top_middle,
+        R.drawable.explorer_98_top_right,
+        R.drawable.explorer_98_bottom_left,
+        R.drawable.explorer_98_bottom_middle,
+        R.drawable.explorer_98_bottom_right,
+        R.drawable.explorer_98_middle_design,
+        R.drawable.window_bottom_left,
+        R.drawable.window_bottom_middle,
+        R.drawable.window_bottom_right
+    )
+
+    /** The slices' constant states, resolved once per process. */
+    private var sliceStates: Map<Drawable.ConstantState, Int>? = null
+
+    /** Recoloured slice bitmaps, by resource and target colour. */
+    private val recolorCache = mutableMapOf<String, Bitmap>()
+
+    /**
+     * Recolours every known picture slice used as a background in [root]'s
+     * subtree, brightness-preservingly, toward the interior colour. A
+     * no-op when no interior colour is set (a texture alone does not move
+     * the slices - the palette precedent).
+     */
+    fun applyToSlicesInTree(root: View) {
+        val color = StylePrefs.current.interiorColor ?: return
+        val states = sliceStates ?: run {
+            val map = mutableMapOf<Drawable.ConstantState, Int>()
+            for (resId in SLICE_RES_IDS) {
+                ContextCompat.getDrawable(root.context, resId)?.constantState?.let { map[it] = resId }
+            }
+            sliceStates = map
+            map
+        }
+        if (states.isEmpty()) return
+        val stack = ArrayDeque<View>()
+        stack.addLast(root)
+        while (stack.isNotEmpty()) {
+            val v = stack.removeLast()
+            val bg = v.background
+            if (bg is BitmapDrawable) {
+                val resId = bg.constantState?.let { states[it] }
+                if (resId != null) {
+                    recoloredBitmap(v.context, resId, color)?.let { bitmap ->
+                        v.background = BitmapDrawable(v.resources, bitmap)
+                    }
+                }
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) stack.addLast(v.getChildAt(i))
+            }
+        }
+    }
+
+    /** The slice picture [resId], recoloured toward [color]; cached per pair. */
+    private fun recoloredBitmap(context: Context, resId: Int, color: Int): Bitmap? {
+        val key = "$resId:$color"
+        recolorCache[key]?.let { return it }
+        val source = try {
+            BitmapFactory.decodeResource(context.resources, resId)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not decode slice $resId", e)
+            null
+        } ?: return null
+        val out = remapBitmap(source, color)
+        if (out !== source) source.recycle()
+        recolorCache[key] = out
+        return out
+    }
+
+    /**
+     * The brightness-preserving recolour: each pixel's luminance, measured
+     * against the Classic grey the slices were drawn on, scales the target
+     * colour - the ground lands exactly on the interior colour, highlights
+     * come out lighter, the drawn lettering and bevel shadows stay dark.
+     * How far a pixel moves fades out as its saturation rises, so coloured
+     * artwork drawn on a slice (the information panel's picture and links)
+     * keeps its own colours; only the grey and near-white ground moves.
+     */
+    private fun remapBitmap(src: Bitmap, target: Int): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w == 0 || h == 0) return src
+        val px = IntArray(w * h)
+        src.getPixels(px, 0, w, 0, 0, w, h)
+        val anchor = luminance(ThemeManager.CLASSIC_GRAY)
+        val tr = Color.red(target)
+        val tg = Color.green(target)
+        val tb = Color.blue(target)
+        for (i in px.indices) {
+            val c = px[i]
+            val a = Color.alpha(c)
+            if (a == 0) continue
+            val r = Color.red(c)
+            val g = Color.green(c)
+            val b = Color.blue(c)
+            val max = maxOf(r, g, b)
+            val saturation = if (max == 0) 0f else (max - minOf(r, g, b)).toFloat() / max
+            val blend = when {
+                saturation <= SATURATION_FULL -> 1f
+                saturation >= SATURATION_NONE -> 0f
+                else -> (SATURATION_NONE - saturation) / (SATURATION_NONE - SATURATION_FULL)
+            }
+            if (blend == 0f) continue
+            val ratio = (0.299f * r + 0.587f * g + 0.114f * b) / anchor
+            val nr = (tr * ratio).toInt().coerceIn(0, 255)
+            val ng = (tg * ratio).toInt().coerceIn(0, 255)
+            val nb = (tb * ratio).toInt().coerceIn(0, 255)
+            px[i] = Color.argb(
+                a,
+                r + ((nr - r) * blend).toInt(),
+                g + ((ng - g) * blend).toInt(),
+                b + ((nb - b) * blend).toInt()
+            )
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(px, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    private fun luminance(color: Int): Float =
+        0.299f * Color.red(color) + 0.587f * Color.green(color) + 0.114f * Color.blue(color)
+
+    /** Saturation at or below this is grey ground: fully recoloured. */
+    private const val SATURATION_FULL = 0.22f
+
+    /** Saturation at or above this is drawn artwork: left exactly as drawn. */
+    private const val SATURATION_NONE = 0.42f
 
     /** The texture picture named by the style keys, decoded once and cached. */
     private fun textureBitmap(context: Context): Bitmap? {
