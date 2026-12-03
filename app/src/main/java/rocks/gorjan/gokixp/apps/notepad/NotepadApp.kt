@@ -106,6 +106,23 @@ class NotepadApp(
             filters = arrayOf(ListReturn(::endList))
         }
 
+        // The page itself: white in the layout under every shell, a colour too
+        // common elsewhere for the shell-wide interior walker to claim on
+        // sight, so the interior style claims it here by name - the editor,
+        // the white sheet behind it and the image strip above it. Under
+        // Classic only; InteriorStyle is a no-op when no interior is set.
+        // (markdownLook() above has already built a ThemeManager, so the
+        // style keys are freshly read by this point.)
+        if (ThemeManager(context).getSelectedTheme() is AppTheme.WindowsClassic) {
+            notesEditText?.let { editor ->
+                rocks.gorjan.gokixp.winui.InteriorStyle.applyTo(editor)
+                (editor.parent as? View)?.let { sheet ->
+                    rocks.gorjan.gokixp.winui.InteriorStyle.applyTo(sheet)
+                }
+            }
+            imageGallery?.let { rocks.gorjan.gokixp.winui.InteriorStyle.applyTo(it) }
+        }
+
         // Setup Notes RecyclerView
         notesAdapter = NotesAdapter()
         notesList?.apply {
