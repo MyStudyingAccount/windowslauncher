@@ -10783,9 +10783,15 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
 
     private fun applyCustomWallpaperFromAssets(filePath: String) {
         try {
-            val inputStream = assets.open(filePath)
-            val drawable = Drawable.createFromStream(inputStream, filePath)
-            inputStream.close()
+            // A path into the app's own files (a picked wallpaper's saved copy,
+            // see applyCustomWallpaperFromUri) reads from disk; anything else
+            // is a bundled asset, as before
+            val onDisk = java.io.File(filePath)
+            val drawable = if (filePath.startsWith("/") && onDisk.isFile) {
+                onDisk.inputStream().use { Drawable.createFromStream(it, filePath) }
+            } else {
+                assets.open(filePath).use { Drawable.createFromStream(it, filePath) }
+            }
 
             if (drawable != null) {
                 applyWallpaperDrawable(drawable)
@@ -11699,16 +11705,39 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
                 } else decoded
                 applyWallpaperDrawable(bitmap.toDrawable(resources))
                 Log.d("MainActivity", "Applied custom wallpaper from URI: $uri")
+                // Keep a copy in the app's own files and point the setting at
+                // it (mod fix): a picker URI can stop reading at any time - a
+                // media store hiccup right after boot was enough - and the old
+                // code then deleted the setting, so the user's wallpaper was
+                // simply gone. A copy in private storage reads every time.
+                // The bitmap here is the very one on screen, capped to the
+                // display, so the copy shows exactly what the user saw.
+                try {
+                    val (pathKey, uriKey) = getCurrentThemeWallpaperKeys()
+                    val dir = java.io.File(filesDir, "wallpapers").apply { mkdirs() }
+                    val copy = java.io.File(
+                        dir, "picked_" + pathKey.replace(Regex("[^A-Za-z0-9_]"), "_") + ".jpg"
+                    )
+                    copy.outputStream().use { out ->
+                        bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)
+                    }
+                    getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit {
+                        putString(pathKey, copy.absolutePath)
+                        remove(uriKey)
+                    }
+                } catch (e: Exception) {
+                    Log.w("MainActivity", "Could not save a private copy of the picked wallpaper", e)
+                }
             } else {
                 throw Exception("Failed to decode bitmap from URI")
             }
         } catch (e: Exception) {
             Log.e("MainActivity", "Failed to apply custom wallpaper from URI: $uri", e)
-            // Remove invalid URI
-            val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            val (_, uriKey) = getCurrentThemeWallpaperKeys()
-            prefs.edit { remove(uriKey) }
-            // Fall back to default wallpaper
+            // Fall back to the default wallpaper for this launch only (mod
+            // fix): the saved URI stays in place, so a temporary read failure
+            // no longer deletes the user's wallpaper setting for good - the
+            // next launch tries again, and a successful one saves a private
+            // copy (above) that cannot fail this way
             val defaultWallpaper = getDefaultWallpaperForTheme()
             applyCustomWallpaperFromAssets(defaultWallpaper)
         }
@@ -13334,7 +13363,28 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             occupiedIndices.getOrPut(icon.page) { mutableSetOf() }.add(gridIndex)
         }
 
-        iconsToReflow.forEach { icon ->
+        // Fill the free cells in the order the icons stand in the other
+        // orientation (mod fix): filling in plain list order scrambled the
+        // desktop on every rotation - a layout made in one orientation (an
+        // imported one, say) has no positions for the other, so every icon
+        // landed here and came out in whatever order the list happened to
+        // hold. Icons pushed here by an index past this grid's end keep
+        // their current order among themselves.
+        fun orderOf(icon: DesktopIcon): Pair<Int, Int> {
+            val current = gridIndexOf(icon)
+            if (current != null) return icon.page to current
+            return when (currentOrientation) {
+                ScreenOrientation.PORTRAIT ->
+                    icon.landscapePage to (icon.landscapeGridIndex ?: Int.MAX_VALUE)
+                ScreenOrientation.LANDSCAPE ->
+                    icon.portraitPage to (icon.portraitGridIndex ?: Int.MAX_VALUE)
+            }
+        }
+        val sortedToReflow = iconsToReflow.sortedWith(
+            compareBy({ orderOf(it).first }, { orderOf(it).second })
+        )
+
+        sortedToReflow.forEach { icon ->
             // Find the first free index, on this icon's desktop or the next one with room
             var page = icon.page
             var nextIndex = 0
