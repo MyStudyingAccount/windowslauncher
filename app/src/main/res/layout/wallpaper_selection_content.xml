@@ -55,6 +55,28 @@
 
         <rocks.gorjan.gokixp.winui.dialog.WinLabel
             app:layout_winX="22"
+            app:layout_winY="220"
+            app:layout_winW="62"
+            app:layout_winH="12"
+            app:winText="壁纸轮播：" />
+
+        <rocks.gorjan.gokixp.winui.dialog.WinButton
+            android:id="@+id/wallpaper_carousel_mode_button"
+            app:layout_winX="88"
+            app:layout_winY="215"
+            app:layout_winW="150"
+            app:layout_winH="23"
+            app:winText="关闭" />
+
+        <rocks.gorjan.gokixp.winui.dialog.WinLabel
+            app:layout_winX="244"
+            app:layout_winY="220"
+            app:layout_winW="140"
+            app:layout_winH="12"
+            app:winText="长按壁纸加入或移出轮播" />
+
+        <rocks.gorjan.gokixp.winui.dialog.WinLabel
+            app:layout_winX="22"
             app:layout_winY="244"
             app:layout_winW="215"
             app:layout_winH="12"

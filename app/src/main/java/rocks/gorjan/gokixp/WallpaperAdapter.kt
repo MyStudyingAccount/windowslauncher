@@ -9,7 +9,8 @@ import androidx.recyclerview.widget.RecyclerView
 
 class WallpaperAdapter(
     private val wallpapers: List<WallpaperItem>,
-    private val onWallpaperSelected: (WallpaperItem) -> Unit
+    private val onWallpaperSelected: (WallpaperItem) -> Unit,
+    private val onWallpaperLongPressed: ((WallpaperItem) -> Boolean)? = null
 ) : RecyclerView.Adapter<WallpaperAdapter.WallpaperViewHolder>() {
 
     private var selectedPosition: Int = -1
@@ -46,6 +47,10 @@ class WallpaperAdapter(
             notifyItemChanged(selectedPosition)
 
             onWallpaperSelected(wallpaperItem)
+        }
+
+        holder.itemView.setOnLongClickListener {
+            onWallpaperLongPressed?.invoke(wallpaperItem) ?: false
         }
     }
 

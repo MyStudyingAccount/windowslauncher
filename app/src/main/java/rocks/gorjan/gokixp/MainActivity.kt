@@ -126,6 +126,7 @@ import rocks.gorjan.gokixp.winui.StylePrefs
 import rocks.gorjan.gokixp.winui.WinMenuPopup
 import rocks.gorjan.gokixp.winui.WinMenuTracker
 import rocks.gorjan.gokixp.winui.WinUi
+import rocks.gorjan.gokixp.winui.dialog.WinButton
 import rocks.gorjan.gokixp.winui.dialog.WinLayout
 import rocks.gorjan.gokixp.winui.dialog.WinSkin
 import rocks.gorjan.gokixp.winui.dialog.WinSpinButtons
@@ -832,6 +833,12 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         private const val KEY_WALLPAPER_WIN7_FOCUS_X = "wallpaper_win7_focus_x"
         private const val KEY_WALLPAPER_WIN31_FOCUS_X = "wallpaper_win31_focus_x"
         private const val KEY_SLIDE_WALLPAPER_ENABLED = "slide_wallpaper_enabled"
+        // Wallpaper carousel (step 11, the mod's own): a list of pictures the
+        // desktop cycles through, on coming back to it and/or on a timer
+        private const val KEY_WALLPAPER_CAROUSEL_ITEMS = "wallpaper_carousel_items"
+        private const val KEY_WALLPAPER_CAROUSEL_INDEX = "wallpaper_carousel_index"
+        private const val KEY_WALLPAPER_CAROUSEL_MODE = "wallpaper_carousel_mode"
+        private const val KEY_WALLPAPER_CAROUSEL_LAST = "wallpaper_carousel_last_switch"
         private const val KEY_SLIDE_WALLPAPER_DURATION = "slide_wallpaper_duration" // whole 0->max->0 cycle, in seconds
         private const val DEFAULT_SLIDE_WALLPAPER_DURATION = 10
         private const val KEY_CURSOR_VISIBLE = "cursor_visible"
@@ -1415,6 +1422,10 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         
         // Load saved wallpaper
         loadSavedWallpaper()
+
+        // Wallpaper carousel timer (step 11): a one-minute heartbeat is all
+        // it needs - the check itself decides whether an interval has passed
+        carouselHandler.postDelayed(carouselTick, 60_000)
 
         // Initialize theme after wallpaper and UI setup
         initializeTheme()
@@ -7751,6 +7762,7 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         val previewScreensaverWeb = contentView.findViewById<android.webkit.WebView>(R.id.preview_screensaver_web)
         val previewScreensaverButton = contentView.findViewById<View>(R.id.preview_screensaver_button)
         val customWallpaperButton = contentView.findViewById<View>(R.id.custom_wallpaper_button)
+        val carouselModeButton = contentView.findViewById<WinButton>(R.id.wallpaper_carousel_mode_button)
 
         // Set up theme spinner with appropriate layouts based on current theme.
         // Taken from AppTheme.all() rather than written out again, so a theme that is
@@ -8512,8 +8524,9 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         // Set up list layout for wallpapers
         recyclerView.layoutManager = LinearLayoutManager(this)
 
-        // Load wallpapers
-        val wallpapers = loadWallpapers()
+        // Load wallpapers - the picker's rows, with the user's own picture
+        // first when there is one and carousel members marked (step 11)
+        val wallpapers = loadWallpapersForPicker()
 
         // Track selected wallpaper for preview
         var selectedWallpaper: WallpaperItem? = null
@@ -8626,21 +8639,56 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         val cancelButton = contentView.findViewById<View>(R.id.wallpaper_cancel_button)
         val applyButton = contentView.findViewById<View>(R.id.wallpaper_apply_button)
 
-        val adapter = WallpaperAdapter(wallpapers) { wallpaper ->
-            // Preview the wallpaper instead of showing target dialog immediately
-            selectedWallpaper = wallpaper
-            pickedCustomUri = null
-            // Decoded here rather than carried by every row: one preview is on screen at a
-            // time, and the other seventy-one would be pictures nothing is looking at.
-            wallpaperPreview.setImageDrawable(
-                wallpaper.drawable ?: wallpaper.filePath?.let {
-                    loadWallpaperPreview(it, previewPx)
+        val adapter = WallpaperAdapter(
+            wallpapers,
+            { wallpaper ->
+                // Preview the wallpaper instead of showing target dialog immediately
+                selectedWallpaper = wallpaper
+                pickedCustomUri = null
+                // Decoded here rather than carried by every row: one preview is on screen at a
+                // time, and the other seventy-one would be pictures nothing is looking at.
+                wallpaperPreview.setImageDrawable(
+                    wallpaper.drawable ?: wallpaper.filePath?.let {
+                        loadWallpaperPreview(it, previewPx)
+                    }
+                )
+                configurePreviewForCurrent(isMinimized = wallpaper.name.contains("(m)"))
+                playClickSound()
+            },
+            { wallpaper ->
+                // Long press adds the picture to the wallpaper carousel or
+                // takes it off (step 11); the name marker follows at once
+                val path = wallpaper.filePath
+                if (path == null) {
+                    false
+                } else {
+                    val nowIn = toggleCarouselItem(path)
+                    val idx = wallpapers.indexOf(wallpaper)
+                    if (idx >= 0) {
+                        wallpapers[idx] = wallpaper.copy(
+                            name = if (nowIn) wallpaper.name + "（轮播）"
+                            else wallpaper.name.removeSuffix("（轮播）")
+                        )
+                        (recyclerView.adapter as? WallpaperAdapter)?.notifyItemChanged(idx)
+                    }
+                    playClickSound()
+                    true
                 }
-            )
-            configurePreviewForCurrent(isMinimized = wallpaper.name.contains("(m)"))
+            }
+        )
+        recyclerView.adapter = adapter
+
+        // Wallpaper carousel mode (step 11): this button cycles when the
+        // pictures change - never, on coming back to the desktop, every
+        // 15 minutes, every hour, or on return plus hourly
+        val carouselModeNames = listOf("关闭", "回到桌面时换", "每 15 分钟换", "每 1 小时换", "回到桌面 + 每小时")
+        carouselModeButton.text = carouselModeNames[carouselMode()]
+        carouselModeButton.setOnClickListener {
+            val next = (carouselMode() + 1) % carouselModeNames.size
+            prefs.edit { putInt(KEY_WALLPAPER_CAROUSEL_MODE, next) }
+            carouselModeButton.text = carouselModeNames[next]
             playClickSound()
         }
-        recyclerView.adapter = adapter
 
         // Browse button: pick a custom image and show it in the live preview immediately.
         customWallpaperButton.setOnClickListener {
@@ -10722,12 +10770,16 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         path: String,
         maxPx: Int = WALLPAPER_PREVIEW_PX
     ): Drawable? = try {
+        // A path into the app's own files (a picked picture's copy) reads from
+        // disk; anything else is a bundled asset, as before
+        val openStream: () -> java.io.InputStream =
+            if (path.startsWith("/")) ({ java.io.FileInputStream(path) }) else ({ assets.open(path) })
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        assets.open(path).use { BitmapFactory.decodeStream(it, null, bounds) }
+        openStream().use { BitmapFactory.decodeStream(it, null, bounds) }
         val options = BitmapFactory.Options().apply {
             inSampleSize = calculateInSampleSize(bounds, maxPx, maxPx)
         }
-        val decoded = assets.open(path).use { BitmapFactory.decodeStream(it, null, options) }
+        val decoded = openStream().use { BitmapFactory.decodeStream(it, null, options) }
         // Sampling only halves, so a tall wallpaper still lands well above the square it is
         // going in - 1344x2992 asked down to 252 comes back 336x748, a megabyte apiece.
         // Scaled the rest of the way and the intermediate dropped, each one costs what it
@@ -11101,18 +11153,13 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
                     Log.d("MainActivity", "Reloaded wallpaper bitmap: ${bitmap.width}x${bitmap.height}, ${bitmap.byteCount / 1024}KB")
                 }
             } else {
-                // Check for built-in wallpaper path
+                // Check for saved wallpaper path - an asset path or the private
+                // copy of a picked picture (step 10 fix); the loader named here
+                // reads both, where a raw assets.open only ever read the first
                 val path = prefs.getString(pathKey, null)
                 if (path != null) {
-                    try {
-                        val drawable = Drawable.createFromStream(assets.open(path), path)
-                        if (drawable != null) {
-                            applyWallpaperDrawable(drawable)
-                            Log.d("MainActivity", "Reloaded built-in wallpaper: $path")
-                        }
-                    } catch (e: Exception) {
-                        Log.w("MainActivity", "Could not reload built-in wallpaper: $path", e)
-                    }
+                    applyCustomWallpaperFromAssets(path)
+                    Log.d("MainActivity", "Reloaded wallpaper from path: $path")
                 }
             }
         } catch (e: Exception) {
@@ -11743,6 +11790,128 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         }
     }
     
+    // ========== WALLPAPER CAROUSEL (step 11, mod) ==========
+    //
+    // A list of pictures the desktop cycles through: the user long-presses
+    // pictures in the Display Properties list to add or remove them, and
+    // picks when they change on the same row - never, on coming back to the
+    // desktop, every 15 minutes, every hour, or back-plus-hourly. Entries
+    // are asset paths or the private copies of picked pictures, the same
+    // references the wallpaper setting itself uses, so a carousel picture
+    // loads through the one loader that reads both.
+
+    /** Set in onStop, read in onStart: the desktop was fully left and is being returned to. */
+    private var carouselWentBackground = false
+
+    private val carouselHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val carouselTick = object : Runnable {
+        override fun run() {
+            maybeRotateCarouselByTimer()
+            carouselHandler.postDelayed(this, 60_000)
+        }
+    }
+
+    /** Carousel modes as the picker button cycles them: off, on return, 15 min, hourly, return + hourly. */
+    private fun carouselMode(): Int =
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .getInt(KEY_WALLPAPER_CAROUSEL_MODE, 0).coerceIn(0, 4)
+
+    /** The carousel's pictures, with entries whose file has gone away filtered out. */
+    private fun carouselItems(): List<String> {
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val raw = prefs.getString(KEY_WALLPAPER_CAROUSEL_ITEMS, "") ?: ""
+        return raw.split(",").map { it.trim() }.filter { path ->
+            path.isNotEmpty() && (!path.startsWith("/") || java.io.File(path).isFile)
+        }
+    }
+
+    /** Adds [path] to the carousel or takes it off; returns true when it is in afterwards. */
+    private fun toggleCarouselItem(path: String): Boolean {
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val items = carouselItems().toMutableList()
+        val nowIn = if (path in items) {
+            items.remove(path)
+            false
+        } else {
+            items.add(path)
+            true
+        }
+        prefs.edit { putString(KEY_WALLPAPER_CAROUSEL_ITEMS, items.joinToString(",")) }
+        return nowIn
+    }
+
+    /**
+     * Moves the desktop to the carousel's next picture. With [applyNow] false
+     * only the setting moves - the caller is onStart, whose wallpaper reload
+     * straight after picks the new picture up itself.
+     */
+    private fun rotateWallpaperCarousel(applyNow: Boolean = true) {
+        val items = carouselItems()
+        if (items.size < 2) return
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val next = (prefs.getInt(KEY_WALLPAPER_CAROUSEL_INDEX, -1) + 1) % items.size
+        val (pathKey, uriKey) = getCurrentThemeWallpaperKeys()
+        prefs.edit {
+            putInt(KEY_WALLPAPER_CAROUSEL_INDEX, next)
+            putLong(KEY_WALLPAPER_CAROUSEL_LAST, System.currentTimeMillis())
+            putString(pathKey, items[next])
+            remove(uriKey)
+        }
+        if (applyNow) applyCustomWallpaperFromAssets(items[next])
+    }
+
+    /** The return-to-desktop trigger, called from onStart after a real stop. */
+    private fun maybeRotateCarouselOnReturn() {
+        if (carouselMode() == 1 || carouselMode() == 4) rotateWallpaperCarousel(applyNow = false)
+    }
+
+    /** The timer trigger, checked once a minute while the process lives. */
+    private fun maybeRotateCarouselByTimer() {
+        val intervalMinutes = when (carouselMode()) {
+            2 -> 15
+            3, 4 -> 60
+            else -> 0
+        }
+        if (intervalMinutes == 0) return
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val last = prefs.getLong(KEY_WALLPAPER_CAROUSEL_LAST, 0L)
+        if (last == 0L) {
+            // First run with the timer on: start the clock, don't switch at once
+            prefs.edit { putLong(KEY_WALLPAPER_CAROUSEL_LAST, System.currentTimeMillis()) }
+            return
+        }
+        if (System.currentTimeMillis() - last >= intervalMinutes * 60_000L) {
+            rotateWallpaperCarousel()
+        }
+    }
+
+    /**
+     * The wallpaper picker's rows: the user's own picked picture first when
+     * the current wallpaper is one of the private copies, then the bundled
+     * pictures, with carousel members marked in their names.
+     */
+    private fun loadWallpapersForPicker(): MutableList<WallpaperItem> {
+        val items = mutableListOf<WallpaperItem>()
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val (pathKey, _) = getCurrentThemeWallpaperKeys()
+        val currentPath = prefs.getString(pathKey, null)
+        if (currentPath != null && currentPath.startsWith("/") && java.io.File(currentPath).isFile) {
+            items.add(
+                WallpaperItem(
+                    name = "我选的壁纸", drawable = null, isCurrent = true,
+                    filePath = currentPath, isBuiltIn = false
+                )
+            )
+        }
+        items.addAll(loadWallpapers())
+        val members = carouselItems()
+        return items.map { item ->
+            if (item.filePath != null && item.filePath in members) {
+                item.copy(name = item.name + "（轮播）")
+            } else item
+        }.toMutableList()
+    }
+
     private fun enableEdgeToEdge() {
         try {
             // Extend behind system bars but keep them visible
@@ -14345,6 +14514,9 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
 
     override fun onStop() {
         super.onStop()
+        // The desktop was fully left: if the wallpaper carousel is set to
+        // switch on return, onStart will see this (step 11)
+        carouselWentBackground = true
         // Nothing on screen to put a dot on. The refresh walks every desktop icon twice a
         // second, which is work done behind whatever the user actually opened. It is
         // started again in onStart, and its first run is immediate, so coming back finds
@@ -14376,6 +14548,14 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
     override fun onStart() {
         super.onStart()
         Log.d("MainActivity", "onStart called")
+
+        // Wallpaper carousel (step 11): coming back to the desktop after
+        // having fully left it moves to the next picture when the mode says
+        // so; the reload right below then picks the new picture up
+        if (carouselWentBackground) {
+            carouselWentBackground = false
+            maybeRotateCarouselOnReturn()
+        }
 
         // Reload wallpaper when app comes back to foreground
         reloadWallpaperBitmap()
