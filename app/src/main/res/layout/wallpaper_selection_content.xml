@@ -444,6 +444,19 @@
             android:layout_marginBottom="4dp" />
 
         <CheckBox
+            android:id="@+id/ngo_system_checkbox"
+            style="@style/Win95.CheckBox"
+            android:layout_width="wrap_content"
+            android:layout_height="20dp"
+            android:text="开启 NGO 系统（摄像头、JINE、任务管理器）"
+            android:textColor="#000000"
+            android:fontFamily="@font/micross_block"
+            android:textSize="11dp"
+            android:checked="true"
+            android:paddingLeft="4dp"
+            android:layout_marginBottom="4dp" />
+
+        <CheckBox
             android:id="@+id/show_shortcut_arrow"
             style="@style/Win95.CheckBox"
             android:layout_width="wrap_content"

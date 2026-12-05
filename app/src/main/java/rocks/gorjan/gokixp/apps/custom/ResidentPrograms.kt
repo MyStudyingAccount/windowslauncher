@@ -31,6 +31,28 @@ class TaskManagerProgram : WindowProgram() {
 }
 
 /**
+ * The NGO system's desktop switch (step 12): not a window of its own -
+ * launching it turns the resident system back on when it is off (and opens
+ * its windows), and opens or closes the three windows as a group when it
+ * is already on. Its desktop icon stands on the desktop only while the
+ * system is off, the way My Briefcase's icon stands for the thing itself:
+ * the way back in.
+ */
+class NgoHubProgram : Program {
+    override val pkg: String = PKG
+    override val name: String = NAME
+
+    override fun icon(context: Context): Drawable? = PoolIcons.load(context, "game:icon_ame.png")
+
+    override fun launch(activity: MainActivity) = activity.toggleNgoSystemFromHub()
+
+    companion object {
+        const val PKG = "custom.ngo"
+        const val NAME = "NGO 系统"
+    }
+}
+
+/**
  * The code-written resident programs (step 8): the Task Manager, JINE and
  * the Webcam - one system around [AmeState]. MainActivity registers them
  * after the declared programs (whose rebuild clears only custom.* entries

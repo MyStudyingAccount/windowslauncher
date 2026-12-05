@@ -98,6 +98,7 @@ import rocks.gorjan.gokixp.apps.custom.DeclaredPrograms
 import rocks.gorjan.gokixp.apps.custom.DesktopDialogueView
 import rocks.gorjan.gokixp.apps.custom.DialogueProgram
 import rocks.gorjan.gokixp.apps.custom.JineEngine
+import rocks.gorjan.gokixp.apps.custom.NgoHubProgram
 import rocks.gorjan.gokixp.apps.custom.PoolIcons
 import rocks.gorjan.gokixp.apps.custom.FolderIcons
 import rocks.gorjan.gokixp.apps.custom.ProgramRegistry
@@ -839,6 +840,7 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         private const val KEY_WALLPAPER_CAROUSEL_INDEX = "wallpaper_carousel_index"
         private const val KEY_WALLPAPER_CAROUSEL_MODE = "wallpaper_carousel_mode"
         private const val KEY_WALLPAPER_CAROUSEL_LAST = "wallpaper_carousel_last_switch"
+        private const val KEY_NGO_SYSTEM_ENABLED = "ngo_system_enabled"
         private const val KEY_SLIDE_WALLPAPER_DURATION = "slide_wallpaper_duration" // whole 0->max->0 cycle, in seconds
         private const val DEFAULT_SLIDE_WALLPAPER_DURATION = 10
         private const val KEY_CURSOR_VISIBLE = "cursor_visible"
@@ -1364,8 +1366,9 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         // Dialogue programs live on the desktop layer itself
         attachDesktopDialogues()
 
-        // Resident programs open by themselves once the desktop is up
-        desktopContainer.post { openResidentPrograms() }
+        // Resident programs open by themselves once the desktop is up - unless
+        // the NGO system is switched off (step 12)
+        desktopContainer.post { if (isNgoSystemEnabled()) openResidentPrograms() }
 
         // Set up cursor effect
         setupCursorEffect()
@@ -2048,7 +2051,82 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
             ProgramRegistry.register(program)
             systemAppActions[program.pkg] = { program.launch(this) }
         }
+        // The resident system's desktop switch (step 12) registers the same
+        // way; it is not itself a resident window
+        val ngoHub = NgoHubProgram()
+        ProgramRegistry.register(ngoHub)
+        systemAppActions[ngoHub.pkg] = { ngoHub.launch(this) }
         Log.d("MainActivity", "Resident programs initialized: ${ResidentPrograms.all().size} programs")
+    }
+
+    /** Whether the NGO resident system (step 8) is switched on - step 12's setting, on unless turned off. */
+    fun isNgoSystemEnabled(): Boolean =
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_NGO_SYSTEM_ENABLED, true)
+
+    /**
+     * The NGO system's master switch (step 12). Off closes the three
+     * resident windows and keeps them from opening at startup; the drift
+     * and the timers live inside those windows, so closing them stills the
+     * whole system - nothing of it runs while it is off. Either way the
+     * desktop hub icon is put right: it stands on the desktop while the
+     * system is off, as the way back in.
+     */
+    fun setNgoSystemEnabled(on: Boolean) {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit {
+            putBoolean(KEY_NGO_SYSTEM_ENABLED, on)
+        }
+        if (!on) {
+            for (program in ProgramRegistry.all()) {
+                if (program is WindowProgram && program.resident) {
+                    floatingWindowManager.findWindowByIdentifier(program.pkg)?.closeWindow()
+                }
+            }
+        }
+        ensureNgoHubIcon()
+    }
+
+    /** What tapping the NGO hub - its desktop icon or its list entry - does (step 12). */
+    fun toggleNgoSystemFromHub() {
+        if (!isNgoSystemEnabled()) {
+            setNgoSystemEnabled(true)
+            openResidentPrograms()
+            return
+        }
+        val residents = ProgramRegistry.all().filter { it is WindowProgram && it.resident }
+        val anyOpen = residents.any { floatingWindowManager.findWindowByIdentifier(it.pkg) != null }
+        if (anyOpen) {
+            residents.forEach { floatingWindowManager.findWindowByIdentifier(it.pkg)?.closeWindow() }
+        } else {
+            openResidentPrograms()
+        }
+    }
+
+    /**
+     * Keeps the NGO hub icon (step 12) where it belongs: on the desktop
+     * while the system is off, gone while it is on - the pattern My
+     * Briefcase set, whose desktop icon likewise stands for the thing
+     * itself.
+     */
+    fun ensureNgoHubIcon() {
+        val hub = desktopIcons.firstOrNull { it.packageName == NgoHubProgram.PKG }
+        if (isNgoSystemEnabled()) {
+            if (hub != null) {
+                val view = desktopIconViews.firstOrNull { it.getDesktopIcon()?.id == hub.id }
+                if (view != null) {
+                    desktopIconViews.remove(view)
+                    desktopContainer.removeView(view)
+                }
+                desktopIcons.removeAll { it.id == hub.id }
+                saveDesktopIcons()
+            }
+        } else if (hub == null) {
+            val icon = NgoHubProgram().icon(this) ?: return
+            addDesktopIcon(
+                AppInfo(name = NgoHubProgram.NAME, packageName = NgoHubProgram.PKG, icon = icon),
+                50f, 350f
+            )
+            saveDesktopIcons()
+        }
     }
 
     /**
@@ -2326,6 +2404,13 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         // (openResidentPrograms launches directly), so the residents
         // still all open on launch.
         val residentProgram = ProgramRegistry.find(packageName) as? WindowProgram
+        // NGO system off (step 12): any of its entries turns it back on and
+        // opens the three windows - the same thing its desktop hub icon does
+        if (residentProgram?.resident == true && !isNgoSystemEnabled()) {
+            setNgoSystemEnabled(true)
+            openResidentPrograms()
+            return
+        }
         if (residentProgram?.resident == true) {
             val openWindow = floatingWindowManager.findWindowByIdentifier(packageName)
             if (openWindow != null) {
@@ -7748,6 +7833,7 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         val alignRightCheckbox = contentView.findViewById<android.widget.CheckBox>(R.id.quick_glance_align_right_checkbox)
         val showRecycleBinCheckbox = contentView.findViewById<android.widget.CheckBox>(R.id.show_recycle_bin_checkbox)
         val showBriefcaseCheckbox = contentView.findViewById<android.widget.CheckBox>(R.id.show_briefcase_checkbox)
+        val ngoSystemCheckbox = contentView.findViewById<android.widget.CheckBox>(R.id.ngo_system_checkbox)
         val showMyComputerCheckbox = contentView.findViewById<android.widget.CheckBox>(R.id.show_my_computer_checkbox)
         val showShortcutArrowOnIcons = contentView.findViewById<android.widget.CheckBox>(R.id.show_shortcut_arrow)
         val tapToHideIconsCheckbox = contentView.findViewById<android.widget.CheckBox>(R.id.tap_to_hide_icons_checkbox)
@@ -7989,6 +8075,15 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         showBriefcaseCheckbox.setOnCheckedChangeListener { _, isChecked ->
             if (isChecked != isBriefcaseVisible()) {
                 toggleBriefcase()
+            }
+        }
+
+        // NGO system master switch (step 12): off closes its three windows
+        // and leaves its hub icon on the desktop as the way back in
+        ngoSystemCheckbox.isChecked = isNgoSystemEnabled()
+        ngoSystemCheckbox.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked != isNgoSystemEnabled()) {
+                setNgoSystemEnabled(isChecked)
             }
         }
 
@@ -12514,6 +12609,10 @@ class MainActivity : AppCompatActivity(), AppChangeListener {
         // And My Briefcase, which is a folder rather than a program and so has no other way
         // onto the desktop.
         ensureBriefcaseExists()
+
+        // The NGO hub icon (step 12) belongs on the desktop exactly while
+        // its system is switched off
+        ensureNgoHubIcon()
 
         // Whatever is wrong with what was saved is wrong the moment it is read, and every
         // screen is built from this list afterwards - so the one place it is loaded is the
